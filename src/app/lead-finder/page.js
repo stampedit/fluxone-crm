@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { searchAndEnrichBusinesses, searchBusinesses } from '@/services/dataService';
+import { searchAndEnrichBusinesses } from '@/services/dataService';
 import { addLead, getLeads } from '@/services/supabaseService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 
 export default function LeadFinderPage() {
-  const [searchQuery, setSearchQuery] = useState('');
+  const [industry, setIndustry] = useState('');
+  const [location, setLocation] = useState('');
   const [bulkQueries, setBulkQueries] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [bulkResults, setBulkResults] = useState([]);
@@ -22,10 +23,15 @@ export default function LeadFinderPage() {
   const [searchMode, setSearchMode] = useState('single');
   const [savingLead, setSavingLead] = useState(null);
   const [leadStatus, setLeadStatus] = useState('new');
+  const [targetCount, setTargetCount] = useState('25');
 
   useEffect(() => {
     fetchSavedLeads();
   }, []);
+
+  useEffect(() => {
+    setSearchResults([]);
+  }, [industry, location]);
 
   const fetchSavedLeads = async () => {
     try {
@@ -39,18 +45,50 @@ export default function LeadFinderPage() {
     }
   };
 
-  const handleSingleSearch = async () => {
-    if (!searchQuery.trim()) {
+  const handleSearch = async () => {
+    if (!industry.trim() && !location.trim()) {
       setSearchResults([]);
       return;
     }
     setSearching(true);
     try {
-      const results = await searchAndEnrichBusinesses(searchQuery);
+      const results = await searchAndEnrichBusinesses({
+        industry,
+        location,
+        targetCount: Number(targetCount),
+        findMore: false,
+        maxPages: 2
+      });
       setSearchResults(results);
     } catch (error) {
       console.warn('Search error:', error);
       setSearchResults([]);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleFindMoreLeads = async () => {
+    if (!industry.trim() && !location.trim()) {
+      return;
+    }
+    if (searchResults.length > 0 && searchResults[0]?.isSetupMessage) {
+      return;
+    }
+    setSearching(true);
+    try {
+      const results = await searchAndEnrichBusinesses({
+        industry,
+        location,
+        targetCount: Number(targetCount),
+        findMore: true,
+        maxPages: 2,
+        maxQueryVariations: 5,
+        existingResults: searchResults
+      });
+      setSearchResults(results);
+    } catch (error) {
+      console.warn('Find More Leads error:', error);
     } finally {
       setSearching(false);
     }
@@ -272,27 +310,63 @@ export default function LeadFinderPage() {
           <div className="card" style={{ marginBottom: '24px' }}>
             <div className="card-body">
               <h3 style={{ fontSize: '18px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '12px' }}>
-            Single Search
+            Lead Search
           </h3>
           <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
-            Search for businesses by type and location (e.g., "dental offices in Minneapolis MN")
+            Enter an industry and location. Search returns the target number of unique businesses.
           </p>
-          <div style={{ display: 'flex', gap: '12px' }}>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSingleSearch()}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                Industry
+              </label>
+              <input
+                type="text"
+                value={industry}
+                onChange={(e) => setIndustry(e.target.value)}
+                placeholder="e.g., apartments, dental office"
+                className="input"
+                style={{ width: '100%' }}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                Location
+              </label>
+              <input
+                type="text"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                placeholder="e.g., Sioux Falls, SD"
+                className="input"
+                style={{ width: '100%' }}
+              />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              value={targetCount}
+              onChange={(e) => setTargetCount(e.target.value)}
               className="input"
-              placeholder="e.g., restaurants in Chicago IL"
-              style={{ flex: 1 }}
-            />
+              style={{ width: 'auto' }}
+            >
+              <option value="25">25 leads</option>
+              <option value="50">50 leads</option>
+              <option value="100">100 leads</option>
+            </select>
             <button
-              onClick={handleSingleSearch}
+              onClick={handleSearch}
               disabled={searching}
               className="btn btn-primary"
             >
               {searching ? 'Searching...' : 'Search'}
+            </button>
+            <button
+              onClick={handleFindMoreLeads}
+              disabled={searching || searchResults.length === 0}
+              className="btn btn-outline"
+            >
+              {searching ? 'Searching...' : 'Find More Leads'}
             </button>
           </div>
             </div>
@@ -376,7 +450,7 @@ export default function LeadFinderPage() {
 
             {/* Results Count */}
             <div style={{ marginBottom: '12px', fontSize: '14px', color: 'var(--text-secondary)' }}>
-              Showing {filteredResults.length} {filteredResults.length === 1 ? 'result' : 'results'}
+              Found {searchMode === 'single' ? searchResults.length : bulkResults.length} unique {searchMode === 'single' ? (searchResults.length === 1 ? 'business' : 'businesses') : (bulkResults.length === 1 ? 'result' : 'results')}
               {searchMode === 'bulk' && bulkResults.length > 0 && ` (${bulkResults.length} total found)`}
             </div>
 
@@ -546,7 +620,7 @@ export default function LeadFinderPage() {
         )}
 
         {/* Empty States */}
-        {!searching && !bulkSearching && filteredResults.length === 0 && (searchQuery || bulkQueries) && (
+        {!searching && !bulkSearching && filteredResults.length === 0 && (industry || location || bulkQueries) && (
           <div className="card" style={{ textAlign: 'center', padding: '40px' }}>
             <div className="card-body">
               <p style={{ fontSize: '16px', color: 'var(--text-secondary)', margin: 0 }}>
@@ -556,7 +630,7 @@ export default function LeadFinderPage() {
           </div>
         )}
 
-        {!searching && !bulkSearching && filteredResults.length === 0 && !searchQuery && !bulkQueries && (
+        {!searching && !bulkSearching && filteredResults.length === 0 && !industry && !location && !bulkQueries && (
           <div className="card" style={{ textAlign: 'center', padding: '40px' }}>
             <div className="card-body">
               <div style={{ fontSize: '48px', marginBottom: '12px' }}>🔍</div>

@@ -776,210 +776,347 @@ export const getUnreadMessageCount = (userId) => {
 };
 
 // Google Places API integration
-export const searchBusinesses = async (query) => {
-  try {
-    console.log('=== GOOGLE PLACES API SEARCH ===');
-    console.log('Query received:', query);
-    
-    // Check if Google API key is available
-    const apiKey = process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
-    
-    if (apiKey && apiKey !== 'your_google_api_key_here') {
-      console.log('Using real Google Places API...');
-      try {
-        return await searchWithRealGoogleAPI(query, apiKey);
-      } catch (googleError) {
-        console.warn('Google API call failed:', googleError);
-        return [
-          {
-            place_id: 'google_api_error',
-            name: 'Google API Error',
-            address: `Error: ${googleError.message}`,
-            phone: '',
-            website: '',
-            rating: 0,
-            isSetupMessage: true,
-            message: `Google Places API error: ${googleError.message}. Please check your API key and billing status.`
-          }
-        ];
-      }
-    } else {
-      console.log('Google API key not found, showing setup message...');
-      console.log('Set NEXT_PUBLIC_GOOGLE_PLACES_API_KEY in your environment variables to use real Google API');
-      return [
-        {
-          place_id: 'setup_required',
-          name: 'Google Places API Setup Required',
-          address: 'Add your Google API key to search real businesses',
-          phone: '',
-          website: '',
-          rating: 0,
-          isSetupMessage: true,
-          message: 'To search for real businesses, you need to add your Google Places API key to the environment variables.'
-        }
-      ];
-    }
-  } catch (error) {
-    console.warn('=== GOOGLE PLACES API WARNING ===', error);
-    return [
-      {
-        place_id: 'search_error',
-        name: 'Search Error',
-        address: `Error: ${error.message}`,
-        phone: '',
-        website: '',
-        rating: 0,
-        isSetupMessage: true,
-        message: `Search failed: ${error.message}. Please try again.`
-      }
-    ];
-  }
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function getBaseUrl() {
+  if (typeof window !== 'undefined') return '';
+  return process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+}
+
+const US_STATES = {
+  'alabama': 'AL', 'alaska': 'AK', 'arizona': 'AZ', 'arkansas': 'AR',
+  'california': 'CA', 'colorado': 'CO', 'connecticut': 'CT', 'delaware': 'DE',
+  'florida': 'FL', 'georgia': 'GA', 'hawaii': 'HI', 'idaho': 'ID',
+  'illinois': 'IL', 'indiana': 'IN', 'iowa': 'IA', 'kansas': 'KS',
+  'kentucky': 'KY', 'louisiana': 'LA', 'maine': 'ME', 'maryland': 'MD',
+  'massachusetts': 'MA', 'michigan': 'MI', 'minnesota': 'MN', 'mississippi': 'MS',
+  'missouri': 'MO', 'montana': 'MT', 'nebraska': 'NE', 'nevada': 'NV',
+  'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY',
+  'north carolina': 'NC', 'north dakota': 'ND', 'ohio': 'OH', 'oklahoma': 'OK',
+  'oregon': 'OR', 'pennsylvania': 'PA', 'rhode island': 'RI', 'south carolina': 'SC',
+  'south dakota': 'SD', 'tennessee': 'TN', 'texas': 'TX', 'utah': 'UT',
+  'vermont': 'VT', 'virginia': 'VA', 'washington': 'WA', 'west virginia': 'WV',
+  'wisconsin': 'WI', 'wyoming': 'WY',
+  'al': 'AL', 'ak': 'AK', 'az': 'AZ', 'ar': 'AR', 'ca': 'CA', 'co': 'CO',
+  'ct': 'CT', 'de': 'DE', 'fl': 'FL', 'ga': 'GA', 'hi': 'HI', 'id': 'ID',
+  'il': 'IL', 'in': 'IN', 'ia': 'IA', 'ks': 'KS', 'ky': 'KY', 'la': 'LA',
+  'me': 'ME', 'md': 'MD', 'ma': 'MA', 'mi': 'MI', 'mn': 'MN', 'ms': 'MS',
+  'mo': 'MO', 'mt': 'MT', 'ne': 'NE', 'nv': 'NV', 'nh': 'NH', 'nj': 'NJ',
+  'nm': 'NM', 'ny': 'NY', 'nc': 'NC', 'nd': 'ND', 'oh': 'OH', 'ok': 'OK',
+  'or': 'OR', 'pa': 'PA', 'ri': 'RI', 'sc': 'SC', 'sd': 'SD', 'tn': 'TN',
+  'tx': 'TX', 'ut': 'UT', 'vt': 'VT', 'va': 'VA', 'wa': 'WA', 'wv': 'WV',
+  'wi': 'WI', 'wy': 'WY'
 };
 
-// Real Google Places API integration (using server-side API route)
-const searchWithRealGoogleAPI = async (query, apiKey) => {
-  try {
-    console.log('=== GOOGLE PLACES API CALL (SERVER-SIDE) ===');
-    console.log('Query:', query);
-    
-    // Validate input query
-    if (!query || query.trim() === '') {
-      console.warn('Empty query provided to Google Places API');
-      throw new Error('Query parameter is required');
+const CITY_SUFFIXES = new Set([
+  'falls', 'city', 'lake', 'springs', 'rapids', 'creek', 'beach', 'grove', 'park',
+  'hills', 'heights', 'bay', 'port', 'worth', 'vegas', 'york', 'orleans', 'salem',
+  'bend', 'wood', 'view', 'valley', 'vista', 'field', 'ford', 'ton', 'ham',
+  'chester', 'borough', 'burgh', 'center', 'town', 'ville', 'haven', 'ridge',
+  'shore', 'meadow', 'glen', 'crest', 'pass', 'summit'
+]);
+
+const CITY_PREFIXES = new Set([
+  'new', 'salt', 'fort', 'los', 'las', 'san', 'santa', 'el', 'des', 'mount', 'mt',
+  'st', 'saint', 'cedar', 'oak', 'green', 'red', 'white', 'blue', 'north', 'south',
+  'east', 'west', 'upper', 'lower', 'big', 'little', 'old', 'port', 'rock', 'round',
+  'sugar', 'union', 'national', 'battle', 'clear', 'coral', 'crystal', 'deer', 'fair',
+  'grand', 'great', 'honey', 'indian', 'lake', 'long', 'middle', 'pine', 'pleasant',
+  'rapid', 'river', 'rocky', 'rose', 'silver', 'spring', 'sun', 'sweet', 'three',
+  'twin', 'valley', 'village', 'willow'
+]);
+
+const DEFAULT_MAX_PAGES = 2;
+const DEFAULT_TARGET = 25;
+const MAX_TARGET = 100;
+const INTER_QUERY_DELAY_MS = 250;
+const PAGE_TOKEN_DELAY_MS = 2000;
+const MAX_RETRY_ATTEMPTS = 2;
+
+function getSetupMessage() {
+  return {
+    place_id: 'setup_required',
+    name: 'Google Places API Setup Required',
+    address: 'Add your Google API key to search real businesses',
+    phone: '',
+    website: '',
+    rating: 0,
+    isSetupMessage: true,
+    message: 'To search for real businesses, you need to add your Google Places API key to the environment variables.'
+  };
+}
+
+function getApiKey() {
+  return process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
+}
+
+function resolveSearchInput(input, options = {}) {
+  let params = { ...options };
+  if (typeof input === 'string') {
+    params.query = input;
+  } else if (input && typeof input === 'object') {
+    params = { ...params, ...input };
+  }
+  if (!params.industry || !params.location) {
+    const query = typeof params.query === 'string' ? params.query.trim() : '';
+    if (query) {
+      const parsed = parseSearchQuery(query);
+      params.industry = params.industry || parsed.industry;
+      params.location = params.location || parsed.location;
     }
-    
-    // Parse location from query
-    const { location, businessType } = parseSearchQuery(query);
-    
-    // Validate parsed components
-    if (!location || location.trim() === '') {
-      console.warn('No location found in query:', query);
-      throw new Error('Please include a location in your search (e.g., "restaurants in Minneapolis")');
+  }
+  params.industry = (params.industry || '').trim();
+  params.location = (params.location || '').trim();
+  params.targetCount = Math.min(Math.max(parseInt(params.targetCount, 10) || DEFAULT_TARGET, 1), MAX_TARGET);
+  params.maxPages = Math.min(Math.max(parseInt(params.maxPages, 10) || DEFAULT_MAX_PAGES, 1), 3);
+  params.maxQueryVariations = Math.min(Math.max(parseInt(params.maxQueryVariations, 10) || 5, 1), 10);
+  params.findMore = !!params.findMore;
+  if (typeof params.onProgress !== 'function') {
+    params.onProgress = null;
+  }
+  return params;
+}
+
+function parseSearchQuery(query) {
+  const text = (query || '').trim().replace(/\s+/g, ' ');
+  if (!text) return { industry: '', location: '' };
+
+  const separatorMatch = text.match(/^(.+?)\s+(?:in|near|around)\s+(.+)$/i);
+  if (separatorMatch) {
+    return { industry: separatorMatch[1].trim(), location: separatorMatch[2].trim() };
+  }
+
+  const stateKeys = Object.keys(US_STATES).sort((a, b) => b.length - a.length);
+  const statePattern = stateKeys.map(k => k.replace(/\s+/g, '\\s+')).join('|');
+  const stateRegex = new RegExp(`(?:^|[\\s,])(?<state>${statePattern})\\b(?:\\s*\\d{5})?\\s*$`, 'i');
+  const stateMatch = text.match(stateRegex);
+  if (!stateMatch) return { industry: text, location: '' };
+
+  const stateRaw = stateMatch.groups.state.toLowerCase();
+  const stateCode = US_STATES[stateRaw] || stateRaw.toUpperCase();
+  let beforeState = text.slice(0, stateMatch.index).trim().replace(/[,\s]+$/, '');
+  const words = beforeState.split(/\s+/);
+  if (words.length === 0) return { industry: '', location: stateCode };
+
+  let n = 1;
+  while (n < words.length) {
+    const currentCityWord = words[words.length - n].toLowerCase();
+    const nextWord = words[words.length - n - 1]?.toLowerCase();
+    const expand = CITY_SUFFIXES.has(currentCityWord) || CITY_PREFIXES.has(nextWord);
+    if (!expand) break;
+    n++;
+  }
+  n = Math.min(n, 4);
+
+  const city = words.slice(words.length - n).join(' ').trim();
+  const industry = words.slice(0, words.length - n).join(' ').trim();
+  const location = city ? `${city}, ${stateCode}` : stateCode;
+  return { industry, location };
+}
+
+const RELATED_TERMS = {
+  'apartments': ['apartments', 'apartment complex', 'multifamily property', 'property management company', 'townhome community', 'residential property management'],
+  'apartment': ['apartment', 'apartment complex', 'apartment building', 'multifamily property', 'property management company', 'townhome community'],
+  'apartment complex': ['apartment complex', 'apartments', 'multifamily property', 'property management company', 'townhome community'],
+  'dental office': ['dental office', 'dentist', 'dental clinic', 'orthodontist', 'oral surgeon', 'dental practice'],
+  'dentist': ['dentist', 'dental office', 'dental clinic', 'orthodontist', 'dental practice'],
+  'dental': ['dental office', 'dental clinic', 'dentist', 'orthodontist', 'dental practice'],
+  'cleaning': ['cleaning', 'office cleaning', 'janitorial service', 'commercial cleaning', 'cleaning company', 'maid service'],
+  'office cleaning': ['office cleaning', 'commercial cleaning', 'janitorial service', 'cleaning company', 'cleaning services'],
+  'restaurant': ['restaurant', 'restaurants', 'cafe', 'diner', 'fast food', 'catering'],
+  'restaurants': ['restaurants', 'restaurant', 'cafe', 'diner', 'fast food'],
+  'medical': ['medical', 'medical clinic', 'doctor', 'health clinic', 'urgent care', 'medical practice'],
+  'medical clinic': ['medical clinic', 'medical', 'doctor', 'health clinic', 'family practice'],
+  'school': ['school', 'education', 'university', 'college', 'academy', 'learning center'],
+  'hotel': ['hotel', 'motel', 'lodging', 'inn', 'hospitality'],
+  'gym': ['gym', 'fitness center', 'health club', 'workout gym', 'fitness studio'],
+  'salon': ['salon', 'beauty salon', 'hair salon', 'barber shop', 'spa'],
+  'barber shop': ['barber shop', 'barber', 'men haircut', 'hair salon'],
+  'retail': ['retail', 'retail store', 'shop', 'store', 'boutique'],
+  'store': ['store', 'retail store', 'shop', 'boutique'],
+  'auto repair': ['auto repair', 'mechanic', 'car service', 'auto shop', 'car repair'],
+  'mechanic': ['mechanic', 'auto repair', 'car repair', 'auto shop'],
+  'law firm': ['law firm', 'law office', 'attorney', 'legal services', 'lawyer'],
+  'attorney': ['attorney', 'law firm', 'lawyer', 'legal services'],
+  'plumbing': ['plumbing', 'plumber', 'plumbing services', 'pipe repair', 'drain cleaning'],
+  'electrician': ['electrician', 'electrical contractor', 'electrical services', 'electrical repair'],
+  'landscaping': ['landscaping', 'lawn care', 'landscape', 'garden services', 'outdoor services'],
+  'accounting': ['accounting', 'accounting firm', 'cpa', 'bookkeeping', 'tax services'],
+  'insurance': ['insurance', 'insurance agency', 'insurance company', 'coverage', 'risk management'],
+  'real estate': ['real estate', 'realty', 'property management', 'real estate agency', 'realtor'],
+  'property management': ['property management', 'real estate management', 'property manager', 'apartment management', 'residential property management'],
+  'technology': ['technology', 'tech company', 'it services', 'software company', 'digital agency'],
+  'marketing': ['marketing', 'marketing agency', 'digital marketing', 'advertising agency', 'brand agency'],
+  'construction': ['construction', 'contractor', 'building', 'general contractor', 'construction company'],
+  'consulting': ['consulting', 'consulting firm', 'business consulting', 'management consulting', 'advisory'],
+  'photography': ['photography', 'photo studio', 'photographer', 'portrait studio', 'event photography'],
+  'bakery': ['bakery', 'bakeries', 'cake shop', 'pastry shop', 'bread shop'],
+  'pet store': ['pet store', 'pet shop', 'pet supplies', 'pet care', 'animal store'],
+  'pharmacy': ['pharmacy', 'drug store', 'chemist', 'pharmacies', 'medicine shop'],
+  'veterinary': ['veterinary', 'vet', 'animal hospital', 'pet clinic', 'veterinarian'],
+  'manufacturing': ['manufacturing', 'factory', 'manufacturer', 'production', 'industrial'],
+  'bank': ['bank', 'credit union', 'financial services', 'banking', 'savings bank'],
+  'fitness': ['fitness', 'fitness center', 'gym', 'health club', 'fitness studio'],
+  'spa': ['spa', 'day spa', 'wellness', 'massage', 'beauty spa']
+};
+
+function getRelatedTerms(industry, maxVariations) {
+  const lower = industry.toLowerCase().trim();
+  let terms = RELATED_TERMS[lower] ? [...RELATED_TERMS[lower]] : null;
+  if (!terms) {
+    terms = [industry];
+    let singular = lower;
+    if (lower.endsWith('ies')) {
+      singular = lower.slice(0, -3) + 'y';
+    } else if (lower.endsWith('es')) {
+      singular = lower.slice(0, -2);
+    } else if (lower.endsWith('s')) {
+      singular = lower.slice(0, -1);
     }
-    
-    const searchQuery = businessType ? `${businessType} in ${location}` : location;
-    
-    console.log('Search Query:', searchQuery);
-    
-    // Use our server-side API route instead of calling Google directly
-    const apiUrl = `/api/google-places?query=${encodeURIComponent(searchQuery)}`;
-    
-    console.log('API URL:', apiUrl);
-    
-    const response = await fetch(apiUrl, {
-      method: 'GET',
-      headers: {
-        'Accept': 'application/json',
-      }
-    });
-    
-    console.log('Response status:', response.status);
-    
+    if (singular !== lower) terms.push(singular);
+    terms.push(`${industry} company`, `${industry} services`, `commercial ${industry}`, `local ${industry}`);
+  }
+  const seen = new Set();
+  const unique = [];
+  for (const t of terms) {
+    const key = t.toLowerCase().trim();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(t);
+    }
+  }
+  return unique.slice(0, maxVariations);
+}
+
+function buildSearchQueries(industry, location, findMore, maxVariations) {
+  const base = (industry || '').trim();
+  const loc = (location || '').trim();
+  if (!base && !loc) return [];
+  if (!base) return [loc];
+  if (!loc) return [base];
+  if (findMore) {
+    const terms = getRelatedTerms(base, maxVariations);
+    return terms.map(t => `${t} in ${loc}`);
+  }
+  return [`${base} in ${loc}`];
+}
+
+async function callGoogleTextSearch(query, pagetoken = null) {
+  let url = `${getBaseUrl()}/api/google-places?query=${encodeURIComponent(query)}`;
+  if (pagetoken) url += `&pagetoken=${encodeURIComponent(pagetoken)}`;
+  let attempts = 0;
+  const maxAttempts = pagetoken ? MAX_RETRY_ATTEMPTS : 1;
+
+  while (attempts < maxAttempts) {
+    attempts++;
+    const response = await fetch(url, { method: 'GET', headers: { 'Accept': 'application/json' } });
     if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
+      const errorText = await response.text();
+      throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
     }
-    
     const data = await response.json();
-    console.log('API response:', data);
-    
+    if (data.results && data.results[0]?.isSetupMessage) {
+      return { results: data.results, next_page_token: null, apiCallCount: 1 };
+    }
     if (data.status !== 'OK') {
-      console.warn('API error:', data);
-      throw new Error(data.error || 'Unknown API error');
+      if (pagetoken && data.status === 'INVALID_REQUEST' && attempts < maxAttempts) {
+        console.warn('Page token not ready, retrying...');
+        await delay(PAGE_TOKEN_DELAY_MS);
+        continue;
+      }
+      if (data.status === 'ZERO_RESULTS') {
+        return { results: [], next_page_token: null, apiCallCount: 1 };
+      }
+      throw new Error(data.error || data.message || `Google Places API error: ${data.status}`);
     }
-    
-    // Results are already transformed by the server
-    console.log('Results count:', data.results.length);
-    return data.results;
-    
+    return { results: data.results || [], next_page_token: data.next_page_token || null, apiCallCount: 1 };
+  }
+
+  return { results: [], next_page_token: null, apiCallCount: 1 };
+}
+
+async function fetchAllRawResults(queries, { existingResults = [], targetTotal = 25, maxPages = 2, onProgress = null } = {}) {
+  const unique = new Map();
+  let apiCallCount = 0;
+  let duplicateCount = 0;
+  let existingCount = 0;
+
+  for (const r of existingResults) {
+    const id = r.place_id || r.id;
+    if (id && !unique.has(id)) {
+      unique.set(id, r);
+      existingCount++;
+    }
+  }
+
+  const target = Math.max(1, Math.min(parseInt(targetTotal, 10) || DEFAULT_TARGET, MAX_TARGET));
+
+  for (let qi = 0; qi < queries.length; qi++) {
+    if (unique.size >= target) break;
+    const query = queries[qi];
+    let nextPageToken = null;
+    for (let page = 0; page < maxPages; page++) {
+      if (unique.size >= target) break;
+      if (page > 0) {
+        if (!nextPageToken) break;
+        await delay(PAGE_TOKEN_DELAY_MS);
+      } else if (qi > 0) {
+        await delay(INTER_QUERY_DELAY_MS);
+      }
+      const { results, next_page_token } = await callGoogleTextSearch(query, nextPageToken);
+      apiCallCount++;
+      nextPageToken = next_page_token;
+      for (const place of results) {
+        const id = place.place_id || place.id;
+        if (!id) continue;
+        if (unique.has(id)) {
+          duplicateCount++;
+          continue;
+        }
+        unique.set(id, place);
+        if (unique.size >= target) break;
+      }
+      if (onProgress) {
+        onProgress({ uniqueFound: unique.size - existingCount, totalUnique: unique.size, apiCalls: apiCallCount, query, page: page + 1 });
+      }
+      if (!nextPageToken) break;
+    }
+  }
+
+  const results = Array.from(unique.values());
+  results.stats = {
+    apiCallCount,
+    pageCallCount: apiCallCount,
+    duplicateCount,
+    uniqueFound: results.length - existingCount,
+    totalUnique: results.length,
+    existingCount,
+    target
+  };
+  return results;
+}
+
+export const searchBusinesses = async (input, options = {}) => {
+  try {
+    const apiKey = getApiKey();
+    if (!apiKey || apiKey === 'your_google_api_key_here') {
+      return [getSetupMessage()];
+    }
+    const params = resolveSearchInput(input, { targetCount: 20, maxPages: 1, maxQueryVariations: 1, ...options });
+    const queries = buildSearchQueries(params.industry, params.location, false, 1);
+    if (queries.length === 0) {
+      return [{ place_id: 'search_error', name: 'Invalid search', address: 'Please provide an industry and location', phone: '', website: '', rating: 0, isSetupMessage: true, message: 'Please provide an industry and location.' }];
+    }
+    const results = await fetchAllRawResults(queries, { existingResults: [], targetTotal: params.targetCount, maxPages: params.maxPages, onProgress: params.onProgress });
+    return results;
   } catch (error) {
-    // Return a setup/error card instead of throwing so no red console error appears
-    return [
-      {
-        place_id: 'google_api_error',
-        name: 'Google API Error',
-        address: `Error: ${error.message}`,
-        phone: '',
-        website: '',
-        rating: 0,
-        isSetupMessage: true,
-        message: `Google Places API error: ${error.message}. Please check your API key and billing status.`
-      }
-    ];
+    console.warn('Search error:', error);
+    return [{ place_id: 'search_error', name: 'Search Error', address: `Error: ${error.message}`, phone: '', website: '', rating: 0, isSetupMessage: true, message: `Search failed: ${error.message}` }];
   }
 };
-
-// Parse location and business type from search query
-const parseSearchQuery = (query) => {
-  console.log('Parsing search query:', query);
-  
-  if (!query || query.trim() === '') {
-    console.log('Empty query provided');
-    return { location: '', businessType: '' };
-  }
-  
-  const queryLower = query.toLowerCase().trim();
-  
-  // Common city/state patterns
-  const locationPatterns = [
-    /\b(\w+)\s+(\w{2})\b/, // "Houston TX", "Dallas TX"
-    /\b(\w+)\s+,\s*(\w{2})\b/, // "Houston, TX"
-    /\b(\w+)\s+(\w+)\s+(\w{2})\b/, // "New York NY"
-    /\b(\w+)\s+(\w+)\s*,\s*(\w{2})\b/, // "New York, NY"
-    /\b(\w+)\s+(\w+)\s+(\w+)\s+(\w{2})\b/, // "Minneapolis MN"
-    /\b(\w+)\s+(\w+)\s+(\w+)\s*,\s*(\w{2})\b/, // "Minneapolis, MN"
-  ];
-  
-  // Business type patterns
-  const businessTypes = [
-    'cleaning', 'cleaners', 'janitorial', 'maintenance',
-    'dental', 'dentist', 'orthodontist', 'oral',
-    'restaurant', 'food', 'dining', 'cafe',
-    'medical', 'doctor', 'clinic', 'health',
-    'office', 'business', 'corporate', 'commercial',
-    'retail', 'shop', 'store', 'mall',
-    'school', 'education', 'university', 'college',
-    'hotel', 'motel', 'lodging', 'hospitality'
-  ];
-  
-  let location = '';
-  let businessType = '';
-  
-  // Extract location
-  for (const pattern of locationPatterns) {
-    const match = queryLower.match(pattern);
-    if (match) {
-      if (match.length === 3) {
-        location = match[1] + ' ' + match[2].toUpperCase();
-      } else if (match.length === 4) {
-        location = match[1] + ' ' + match[2] + ' ' + match[3].toUpperCase();
-      } else if (match.length === 5) {
-        location = match[1] + ' ' + match[2] + ' ' + match[3] + ' ' + match[4].toUpperCase();
-      }
-      break;
-    }
-  }
-  
-  // If no location found, use the whole query as location
-  if (!location) {
-    location = query;
-  }
-  
-  // Extract business type
-  for (const type of businessTypes) {
-    if (queryLower.includes(type)) {
-      businessType = type;
-      break;
-    }
-  }
-  
-  console.log('Parsed location:', location);
-  console.log('Parsed business type:', businessType);
-  
-  return { location, businessType };
-};
-
-
 // Hunter.io API integration for email finding
 export const findEmail = async (domain) => {
   try {
@@ -990,7 +1127,7 @@ export const findEmail = async (domain) => {
     if (apiKey && apiKey !== 'your_hunter_api_key_here') {
       // Use server-side API route to avoid CORS
       try {
-        const response = await fetch(`/api/hunter-email?domain=${encodeURIComponent(domain)}`);
+        const response = await fetch(`${getBaseUrl()}/api/hunter-email?domain=${encodeURIComponent(domain)}`);
         const data = await response.json();
         
         if (data.error) {
@@ -1055,7 +1192,7 @@ const cleanDomain = (website) => {
 const scrapeEmailsFromWebsite = async (website) => {
   if (!website) return [];
   try {
-    const response = await fetch(`/api/scrape-emails?website=${encodeURIComponent(website)}`);
+    const response = await fetch(`${getBaseUrl()}/api/scrape-emails?website=${encodeURIComponent(website)}`);
     if (!response.ok) return [];
     const data = await response.json();
     return data.emails || [];
@@ -1068,7 +1205,7 @@ const scrapeEmailsFromWebsite = async (website) => {
 // Fetch place details from our server-side API
 const fetchPlaceDetails = async (placeId) => {
   try {
-    const response = await fetch(`/api/google-places/details?place_id=${placeId}`);
+    const response = await fetch(`${getBaseUrl()}/api/google-places/details?place_id=${placeId}`);
     if (!response.ok) return null;
     const data = await response.json();
     return data.result || null;
@@ -1106,48 +1243,37 @@ const extractKeyContacts = (emailData) => {
   return contacts.slice(0, 5);
 };
 
-// Combined business search with email enrichment
-export const searchAndEnrichBusinesses = async (query) => {
-  try {
-    const businesses = await searchBusinesses(query);
-
-    const enrichedBusinesses = await Promise.all(
-      businesses.map(async (business) => {
+async function enrichBusinesses(businesses, onProgress) {
+  const results = [];
+  const concurrency = 5;
+  for (let i = 0; i < businesses.length; i += concurrency) {
+    const batch = businesses.slice(i, i + concurrency);
+    const enrichedBatch = await Promise.all(
+      batch.map(async (business) => {
         if (business.isSetupMessage) return business;
-
         try {
-          // Fetch details first since Text Search doesn't return website/phone
           const details = business.place_id ? await fetchPlaceDetails(business.place_id) : null;
           const website = details?.website || business.website || '';
           const domain = cleanDomain(website);
-
-          // Step 1: Try Hunter.io for email enrichment
           const emailData = domain ? await findEmail(domain) : null;
-
           const contacts = emailData ? extractKeyContacts(emailData.data || emailData) : [];
           const primaryContact = contacts[0] || null;
           const emailList = emailData?.data?.emails || emailData?.emails || [];
-
           let foundEmail = primaryContact?.email || emailList[0]?.value || null;
           let emailConfidence = primaryContact?.confidence || emailList[0]?.confidence || 0;
           let emailSource = 'Google + Hunter.io';
-
-          // Step 2: If Hunter.io found nothing, scrape the website directly
           if (!foundEmail && website) {
-            console.log('Hunter.io found no emails, trying website scrape for:', website);
             const scrapedEmails = await scrapeEmailsFromWebsite(website);
             if (scrapedEmails.length > 0) {
               foundEmail = scrapedEmails[0];
-              emailConfidence = 60; // Lower confidence for scraped emails
+              emailConfidence = 60;
               emailSource = 'Google + Website Scrape';
-              console.log('Found email via website scrape:', foundEmail);
             }
           }
-
           return {
             ...business,
             ...(details || {}),
-            website: website,
+            website,
             email: foundEmail,
             email_confidence: emailConfidence,
             contacts,
@@ -1170,12 +1296,44 @@ export const searchAndEnrichBusinesses = async (query) => {
         }
       })
     );
+    results.push(...enrichedBatch);
+    if (onProgress) {
+      onProgress({ enriched: results.length, total: businesses.length });
+    }
+  }
+  return results;
+}
 
-    return enrichedBusinesses;
+export const searchAndEnrichBusinesses = async (input, options = {}) => {
+  try {
+    const apiKey = getApiKey();
+    if (!apiKey || apiKey === 'your_google_api_key_here') {
+      return [getSetupMessage()];
+    }
+    const params = resolveSearchInput(input, { targetCount: DEFAULT_TARGET, maxPages: DEFAULT_MAX_PAGES, maxQueryVariations: 5, ...options });
+    const existingResults = params.existingResults || [];
+    const existingPlaceIds = new Set(existingResults.map(r => r.place_id || r.id).filter(Boolean));
+    const queries = buildSearchQueries(params.industry, params.location, params.findMore, params.maxQueryVariations);
+    if (queries.length === 0) {
+      return [{ place_id: 'search_error', name: 'Invalid search', address: 'Please provide an industry and location', phone: '', website: '', rating: 0, isSetupMessage: true, message: 'Please provide an industry and location.' }];
+    }
+    const targetTotal = existingResults.length + params.targetCount;
+    const allRaw = await fetchAllRawResults(queries, { existingResults, targetTotal, maxPages: params.maxPages, onProgress: params.onProgress });
+    const newResults = allRaw.filter(r => !existingPlaceIds.has(r.place_id || r.id));
+    const enrichedNew = await enrichBusinesses(newResults, params.onProgress);
+    const enrichedMap = new Map(enrichedNew.map(r => [r.place_id || r.id, r]));
+    const merged = allRaw.map(r => {
+      const id = r.place_id || r.id;
+      if (existingPlaceIds.has(id)) {
+        return existingResults.find(er => (er.place_id || er.id) === id) || r;
+      }
+      return enrichedMap.get(id) || r;
+    });
+    merged.stats = allRaw.stats || {};
+    merged.stats.enrichedCount = enrichedNew.length;
+    return merged;
   } catch (error) {
     console.warn('Business search and enrichment error:', error);
-    return [];
+    return [{ place_id: 'search_error', name: 'Search Error', address: `Error: ${error.message}`, phone: '', website: '', rating: 0, isSetupMessage: true, message: `Search failed: ${error.message}` }];
   }
 };
-
-

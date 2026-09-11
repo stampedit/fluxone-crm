@@ -13,6 +13,7 @@ export async function GET(request) {
     }
 
     const apiKey = process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
+    const pageToken = searchParams.get('pagetoken');
     
     if (!apiKey || apiKey === 'your_google_api_key_here') {
       return NextResponse.json(
@@ -25,10 +26,15 @@ export async function GET(request) {
     }
 
     // Google Places Text Search API
-    const searchUrl = `https://maps.googleapis.com/maps/api/place/textsearch/json?query=${encodeURIComponent(query)}&key=${apiKey}`;
-    
+    const urlParams = new URLSearchParams({ query, key: apiKey });
+    if (pageToken) {
+      urlParams.set('pagetoken', pageToken);
+    }
+    const searchUrl = `https://maps.googleapis.com/maps/api/place/textsearch/json?${urlParams.toString()}`;
+
     console.log('=== SERVER-SIDE GOOGLE PLACES API CALL ===');
     console.log('Query:', query);
+    console.log('Page token:', pageToken ? 'yes' : 'no');
     console.log('API URL:', searchUrl);
 
     const response = await fetch(searchUrl);
@@ -77,7 +83,8 @@ export async function GET(request) {
 
     return NextResponse.json({
       status: 'OK',
-      results: results
+      results: results,
+      next_page_token: data.next_page_token || null
     });
 
   } catch (error) {
