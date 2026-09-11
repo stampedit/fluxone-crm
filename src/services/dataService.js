@@ -693,17 +693,35 @@ let mockEmailHistory = []; // Start empty for real business use
 
 let emailIdCounter = 1000;
 
-export const sendEmail = (emailData) => {
+export const sendEmail = async (emailData) => {
+  const res = await fetch('/api/send-email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(emailData),
+  });
+
+  const result = await res.json();
+  if (!res.ok) {
+    throw new Error(result.error || 'Failed to send email');
+  }
+
+  // Trim base64 content out of the local history copy to keep storage small
+  const historyAttachments = emailData.attachments
+    ? emailData.attachments.map(a => ({ filename: a.filename, contentType: a.contentType, size: a.size }))
+    : emailData.attachments;
+
   const newEmail = {
     id: emailIdCounter++,
     ...emailData,
+    attachments: historyAttachments,
     status: 'sent',
     sentAt: new Date().toISOString(),
+    messageId: result.messageId,
     openedAt: null,
-    clicked: false
+    clicked: false,
   };
   mockEmailHistory.unshift(newEmail);
-  return Promise.resolve(newEmail);
+  return newEmail;
 };
 
 export const getEmailHistory = () => Promise.resolve(mockEmailHistory);

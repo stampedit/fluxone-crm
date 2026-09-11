@@ -21,6 +21,7 @@ export default function EmailsPage() {
   const [scheduleSend, setScheduleSend] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const [scheduleTime, setScheduleTime] = useState('');
+  const [attachments, setAttachments] = useState([]);
   const [activeTab, setActiveTab] = useState('compose');
   const [searchTerm, setSearchTerm] = useState('');
   const [showTemplateEditor, setShowTemplateEditor] = useState(false);
@@ -161,6 +162,34 @@ export default function EmailsPage() {
     setSelectedLeads(leads.map(lead => lead.id));
   };
 
+  const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024; // 5 MB per file
+
+  const handleFileChange = (e) => {
+    const files = Array.from(e.target.files || []);
+    files.forEach(file => {
+      if (file.size > MAX_ATTACHMENT_SIZE) {
+        alert(`File ${file.name} is too large. Max size is ${MAX_ATTACHMENT_SIZE / 1024 / 1024} MB.`);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const dataUrl = event.target.result;
+        const base64 = dataUrl.split(',')[1];
+        const contentType = file.type || 'application/octet-stream';
+        setAttachments(prev => [
+          ...prev,
+          { filename: file.name, contentType, content: base64, size: file.size }
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
+  };
+
+  const removeAttachment = (index) => {
+    setAttachments(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleSendEmail = async () => {
     if (selectedLeads.length === 0) {
       alert('Please select at least one lead to email');
@@ -193,12 +222,14 @@ export default function EmailsPage() {
           to: lead.email,
           subject: finalSubject,
           body: finalBody,
+          fromName: senderName || user.name || 'User',
           template: selectedTemplate,
           campaign: campaignName || 'Manual Send',
           recipientName: lead.contactName,
           businessName: lead.businessName,
           sender: user.name || 'User',
-          senderRole: user.role || 'admin'
+          senderRole: user.role || 'admin',
+          attachments
         };
 
         if (scheduleSend && scheduleDate && scheduleTime) {
@@ -663,6 +694,31 @@ export default function EmailsPage() {
                                   {body.length}/500 characters
                                 </div>
                               </div>
+
+                              <div>
+                                <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                                  Attachments
+                                </label>
+                                <input
+                                  type="file"
+                                  multiple
+                                  onChange={handleFileChange}
+                                  className="input"
+                                  style={{ padding: '8px', fontSize: '13px' }}
+                                />
+                                {attachments.length > 0 && (
+                                  <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    {attachments.map((file, idx) => (
+                                      <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '12px' }}>
+                                        <span>{file.filename} ({(file.size / 1024).toFixed(1)} KB)</span>
+                                        <button onClick={() => removeAttachment(idx)} className="btn btn-secondary" style={{ fontSize: '11px', padding: '2px 8px' }}>
+                                          Remove
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -693,6 +749,7 @@ export default function EmailsPage() {
                               setScheduleSend(false);
                               setScheduleDate('');
                               setScheduleTime('');
+                              setAttachments([]);
                             }}
                             className="btn btn-secondary"
                           >

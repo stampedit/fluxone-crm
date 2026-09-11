@@ -3,6 +3,7 @@
 import { useState, useEffect, Suspense } from 'react';
 import { getLeads, updateLead, deleteAllMessages } from '@/services/supabaseService';
 import { getCurrentUser } from '@/services/authService';
+import { sendEmail } from '@/services/dataService';
 import {
   generateMessage,
   regenerate as regenerateMessage,
@@ -351,6 +352,7 @@ function MessagesContent() {
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
+  const [attachments, setAttachments] = useState([]);
   const [sentMessages, setSentMessages] = useState([]);
   const [selectedTemplate, setSelectedTemplate] = useState(MESSAGE_TEMPLATES[0]?.id || 'preset-conversational-who');
   const [currentUser, setCurrentUser] = useState(null);
@@ -523,6 +525,34 @@ function MessagesContent() {
     setGenerationOptions({ ...options, lead: selectedLead });
   };
 
+  const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024; // 5 MB per file
+
+  const handleFileChange = (e) => {
+    const files = Array.from(e.target.files || []);
+    files.forEach(file => {
+      if (file.size > MAX_ATTACHMENT_SIZE) {
+        alert(`File ${file.name} is too large. Max size is ${MAX_ATTACHMENT_SIZE / 1024 / 1024} MB.`);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const dataUrl = event.target.result;
+        const base64 = dataUrl.split(',')[1];
+        const contentType = file.type || 'application/octet-stream';
+        setAttachments(prev => [
+          ...prev,
+          { filename: file.name, contentType, content: base64, size: file.size }
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
+  };
+
+  const removeAttachment = (index) => {
+    setAttachments(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleSendEmail = async () => {
     if (!selectedLead) {
       alert('Please select a lead first');
@@ -539,33 +569,73 @@ function MessagesContent() {
 
     setSending(true);
     try {
-      // Open email client with pre-filled content
-      const mailtoLink = `mailto:${selectedLead.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-      window.location.href = mailtoLink;
-      
-      // Log the sent message
-      const sentMsg = {
-        id: Date.now(),
-        leadId: selectedLead.id,
-        leadName: selectedLead.business_name || selectedLead.businessName,
-        leadEmail: selectedLead.email,
-        subject,
-        body,
-        template: selectedTemplate,
-        sentAt: new Date().toISOString(),
-        status: 'sent'
-      };
-      
-      const updatedMessages = [sentMsg, ...sentMessages];
-      setSentMessages(updatedMessages);
-      localStorage.setItem('sentMessages', JSON.stringify(updatedMessages));
-      
-      // Update message history
-      const updatedHistory = { ...messageHistory };
-      if (!updatedHistory[selectedLead.id]) updatedHistory[selectedLead.id] = [];
-      updatedHistory[selectedLead.id] = [sentMsg, ...updatedHistory[selectedLead.id]];
-      setMessageHistory(updatedHistory);
-      
+      if (attachments.length > 0) {
+        const user = currentUser || JSON.parse(localStorage.getItem('currentUser') || '{}');
+        await sendEmail({
+          to: selectedLead.email,
+          subject,
+          body,
+          fromName: senderName || user.name || 'User',
+          recipientName: selectedLead.contactName,
+          businessName: selectedLead.businessName,
+          sender: user.name || 'User',
+          senderRole: user.role || 'admin',
+          attachments,
+        });
+
+        // Log the sent message
+        const sentMsg = {
+          id: Date.now(),
+          leadId: selectedLead.id,
+          leadName: selectedLead.business_name || selectedLead.businessName,
+          leadEmail: selectedLead.email,
+          subject,
+          body,
+          template: selectedTemplate,
+          sentAt: new Date().toISOString(),
+          status: 'sent'
+        };
+
+        const updatedMessages = [sentMsg, ...sentMessages];
+        setSentMessages(updatedMessages);
+        localStorage.setItem('sentMessages', JSON.stringify(updatedMessages));
+
+        const updatedHistory = { ...messageHistory };
+        if (!updatedHistory[selectedLead.id]) updatedHistory[selectedLead.id] = [];
+        updatedHistory[selectedLead.id] = [sentMsg, ...updatedHistory[selectedLead.id]];
+        setMessageHistory(updatedHistory);
+
+        alert(`Email sent to ${selectedLead.email} with ${attachments.length} attachment(s).`);
+      } else {
+        // Open email client with pre-filled content
+        const mailtoLink = `mailto:${selectedLead.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        window.location.href = mailtoLink;
+
+        // Log the sent message
+        const sentMsg = {
+          id: Date.now(),
+          leadId: selectedLead.id,
+          leadName: selectedLead.business_name || selectedLead.businessName,
+          leadEmail: selectedLead.email,
+          subject,
+          body,
+          template: selectedTemplate,
+          sentAt: new Date().toISOString(),
+          status: 'sent'
+        };
+
+        const updatedMessages = [sentMsg, ...sentMessages];
+        setSentMessages(updatedMessages);
+        localStorage.setItem('sentMessages', JSON.stringify(updatedMessages));
+
+        const updatedHistory = { ...messageHistory };
+        if (!updatedHistory[selectedLead.id]) updatedHistory[selectedLead.id] = [];
+        updatedHistory[selectedLead.id] = [sentMsg, ...updatedHistory[selectedLead.id]];
+        setMessageHistory(updatedHistory);
+
+        alert(`Email opened in your mail client for ${selectedLead.email}`);
+      }
+
       // Update lead status to contacted
       try {
         await updateLead(selectedLead.id, { status: 'contacted' });
@@ -573,8 +643,8 @@ function MessagesContent() {
       } catch (e) {
         console.error('Error updating lead status:', e);
       }
-      
-      alert(`Email opened in your mail client for ${selectedLead.email}`);
+
+      setAttachments([]);
     } catch (error) {
       console.error('Error sending message:', error);
       alert('Error: ' + error.message);
@@ -974,6 +1044,31 @@ function MessagesContent() {
                       />
                     </div>
 
+                    <div style={{ marginBottom: '16px' }}>
+                      <label style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
+                        Attachments
+                      </label>
+                      <input
+                        type="file"
+                        multiple
+                        onChange={handleFileChange}
+                        className="input"
+                        style={{ padding: '8px', fontSize: '13px' }}
+                      />
+                      {attachments.length > 0 && (
+                        <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {attachments.map((file, idx) => (
+                            <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '12px' }}>
+                              <span>{file.filename} ({(file.size / 1024).toFixed(1)} KB)</span>
+                              <button onClick={() => removeAttachment(idx)} className="btn btn-secondary" style={{ fontSize: '11px', padding: '2px 8px' }}>
+                                Remove
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
                     {/* Actions */}
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <button
@@ -982,7 +1077,7 @@ function MessagesContent() {
                         className="btn btn-primary"
                         style={{ flex: 1 }}
                       >
-                        {sending ? 'Opening...' : !selectedLead.email ? 'No Email Address' : 'Send via Email Client'}
+                        {sending ? 'Sending...' : !selectedLead.email ? 'No Email Address' : attachments.length > 0 ? `Send with ${attachments.length} Attachment${attachments.length === 1 ? '' : 's'}` : 'Send via Email Client'}
                       </button>
                       <button
                         onClick={handleCopyMessage}

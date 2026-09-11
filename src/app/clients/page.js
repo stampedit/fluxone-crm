@@ -43,6 +43,7 @@ export default function ClientsPage() {
   const [messageBody, setMessageBody] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [attachments, setAttachments] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
 
   // Message generator options
@@ -143,6 +144,34 @@ export default function ClientsPage() {
     }
   };
 
+  const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024; // 5 MB per file
+
+  const handleFileChange = (e) => {
+    const files = Array.from(e.target.files || []);
+    files.forEach(file => {
+      if (file.size > MAX_ATTACHMENT_SIZE) {
+        alert(`File ${file.name} is too large. Max size is ${MAX_ATTACHMENT_SIZE / 1024 / 1024} MB.`);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const dataUrl = event.target.result;
+        const base64 = dataUrl.split(',')[1];
+        const contentType = file.type || 'application/octet-stream';
+        setAttachments(prev => [
+          ...prev,
+          { filename: file.name, contentType, content: base64, size: file.size }
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
+  };
+
+  const removeAttachment = (index) => {
+    setAttachments(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleSendMessage = async () => {
     if (!messageSubject.trim() || !messageBody.trim()) {
       alert('Please fill in both subject and message');
@@ -157,12 +186,14 @@ export default function ClientsPage() {
         to: selectedClient.email,
         subject: messageSubject,
         body: messageBody,
+        fromName: senderName || currentUser.name || 'User',
         template: selectedTemplate,
         campaign: 'Direct Client Message',
         recipientName: selectedClient.contactName,
         businessName: selectedClient.businessName,
         sender: currentUser.name || 'User',
-        senderRole: currentUser.role || 'admin'
+        senderRole: currentUser.role || 'admin',
+        attachments
       };
 
       await sendEmail(emailData);
@@ -171,6 +202,7 @@ export default function ClientsPage() {
       setMessageSubject('');
       setMessageBody('');
       setSelectedTemplate('');
+      setAttachments([]);
       setShowMessageForm(false);
     } catch (error) {
       console.error('Error sending message:', error);
@@ -685,6 +717,31 @@ export default function ClientsPage() {
                               <strong>Message will be sent to:</strong> {selectedClient.contactName} at {selectedClient.email}
                             </div>
 
+                            <div>
+                              <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                                Attachments
+                              </label>
+                              <input
+                                type="file"
+                                multiple
+                                onChange={handleFileChange}
+                                className="input"
+                                style={{ padding: '8px', fontSize: '13px' }}
+                              />
+                              {attachments.length > 0 && (
+                                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  {attachments.map((file, idx) => (
+                                    <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '12px' }}>
+                                      <span>{file.filename} ({(file.size / 1024).toFixed(1)} KB)</span>
+                                      <button onClick={() => removeAttachment(idx)} className="btn btn-secondary" style={{ fontSize: '11px', padding: '2px 8px' }}>
+                                        Remove
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
                             <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
                               <button
                                 onClick={() => {
@@ -692,6 +749,7 @@ export default function ClientsPage() {
                                   setMessageSubject('');
                                   setMessageBody('');
                                   setSelectedTemplate('');
+                                  setAttachments([]);
                                 }}
                                 className="btn btn-secondary"
                                 disabled={sendingMessage}
