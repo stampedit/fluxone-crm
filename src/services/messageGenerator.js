@@ -14,8 +14,10 @@ const INDUSTRY_KEYWORDS = {
   dental: ['dental', 'dentist', 'dentistry', 'orthodontist', 'oral surgeon', 'dental office', 'dental clinic'],
   medical: ['medical', 'doctor', 'clinic', 'health', 'physician', 'urgent care', 'medical office', 'healthcare', 'primary care'],
   office: ['office', 'law firm', 'attorney', 'accounting', 'cpa', 'consulting', 'financial', 'insurance', 'professional', 'legal services', 'marketing agency', 'technology'],
-  retail: ['retail', 'store', 'shop', 'restaurant', 'cafe', 'salon', 'gym', 'fitness', 'boutique', 'supermarket', 'grocery', 'mall', 'coffee shop', 'bar', 'spa'],
+  retail: ['retail', 'store', 'shop', 'showroom', 'dealership', 'car dealer', 'auto sales', 'restaurant', 'cafe', 'salon', 'gym', 'fitness', 'boutique', 'supermarket', 'grocery', 'mall', 'coffee shop', 'bar', 'spa'],
+  church: ['church', 'religious', 'ministry', 'faith', 'fellowship', 'worship', 'parish', 'congregation'],
   property_service: ['property service', 'facility', 'facilities', 'maintenance', 'janitorial', 'cleaning service', 'property care', 'management company', 'building maintenance'],
+  general: [],
 };
 
 const NON_PERSON_NAMES = new Set([
@@ -131,6 +133,260 @@ const COMMON_MISSPELLINGS = {
   'untill': 'until',
 };
 
+// --- MCS Email Templates ---
+// Placeholders: {{greeting}}, {{firstName}}, {{businessName}}, {{city}}
+// Conditional city phrase: {{#city}} ... {{/city}} is included only when city is present.
+
+const EMAIL_TEMPLATES = [
+  {
+    id: 'mcs-propertyManagement',
+    name: 'Property Management',
+    industries: ['property_management'],
+    messageType: 'initial',
+    subject: 'Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+
+We provide commercial cleaning{{#city}} throughout {{city}}{{/city}} and work with property managers and apartment communities for:
+
+- Apartment and move-out turnovers
+- Common-area cleaning
+- Leasing and management offices
+- Recurring janitorial service
+- Deep cleaning
+- Additional or backup cleaning coverage
+
+Whether you're looking for a new cleaning provider, need help with upcoming turnovers, or simply want another reliable company to have on file, we'd be happy to help.
+
+If you have a property that needs service, send me the location and what you're looking to have cleaned. I can put together an estimate or schedule a walkthrough.
+
+Thank you,
+
+James Minor
+Owner | Minor Cleaning Service LLC`,
+  },
+  {
+    id: 'mcs-apartments',
+    name: 'Apartments / Multifamily',
+    industries: ['apartments'],
+    messageType: 'initial',
+    subject: 'Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+
+We work with apartment communities and property teams{{#city}} throughout {{city}}{{/city}} and can help with:
+
+- Apartment turnovers
+- Move-out cleaning
+- Common areas
+- Leasing offices
+- Recurring cleaning
+- Deep cleaning
+- Additional cleaning coverage
+
+If you have upcoming turnovers, need recurring service, or are considering another cleaning provider, we'd be happy to help.
+
+Feel free to send me the property location and what you're looking to have cleaned. I can provide an estimate or schedule a walkthrough.
+
+Thank you,
+
+James Minor
+Owner | Minor Cleaning Service LLC`,
+  },
+  {
+    id: 'mcs-construction',
+    name: 'General Contractors / Construction',
+    industries: ['contractors', 'construction'],
+    messageType: 'initial',
+    subject: 'Post-Construction Cleaning for {{businessName}}',
+    body: `{{greeting}}
+
+My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming projects that need post-construction cleaning.
+
+We provide cleaning support for contractors and construction teams, including:
+
+- Rough and final cleaning
+- Dust and debris removal
+- Interior glass cleaning
+- Floor cleaning
+- Restrooms and common areas
+- Final touch-ups before turnover
+
+We can help with one-time projects or become an additional cleaning subcontractor your team can call when needed.
+
+If you have a project coming up, feel free to send over the location, approximate square footage, and expected completion date. I'd be happy to review it and provide pricing.
+
+Thank you,
+
+James Minor
+Owner | Minor Cleaning Service LLC`,
+  },
+  {
+    id: 'mcs-professionalOffice',
+    name: 'Professional Offices',
+    industries: ['office'],
+    messageType: 'initial',
+    subject: 'Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current cleaning needs or is considering another cleaning provider.
+
+We provide recurring commercial cleaning{{#city}} throughout {{city}}{{/city}}, including:
+
+- Offices and workspaces
+- Restrooms
+- Break rooms and kitchens
+- Conference rooms
+- Floors and common areas
+- Trash removal
+
+We offer flexible evening and weekend service and can build the cleaning schedule around what your facility actually needs.
+
+If you're currently looking for service, I'd be happy to stop by for a walkthrough and put together an estimate.
+
+Thank you,
+
+James Minor
+Owner | Minor Cleaning Service LLC`,
+  },
+  {
+    id: 'mcs-dentalMedical',
+    name: 'Dental / Medical',
+    industries: ['dental', 'medical'],
+    messageType: 'initial',
+    subject: 'Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+
+We provide recurring commercial cleaning{{#city}} throughout {{city}}{{/city}} and can build a schedule around your office hours and facility needs.
+
+Services can include offices, waiting and common areas, restrooms, staff areas, floors, trash removal, and other agreed-upon cleaning needs.
+
+If you're considering a new cleaning company or would simply like another provider to have on file, I'd be happy to schedule a walkthrough and provide an estimate.
+
+Thank you,
+
+James Minor
+Owner | Minor Cleaning Service LLC`,
+  },
+  {
+    id: 'mcs-retailShowroom',
+    name: 'Retail / Showroom / Dealership',
+    industries: ['retail'],
+    messageType: 'initial',
+    subject: 'Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current cleaning needs.
+
+We provide recurring commercial cleaning for businesses{{#city}} throughout {{city}}{{/city}}, including:
+
+- Showrooms and customer areas
+- Offices
+- Restrooms
+- Break rooms
+- Floors
+- Trash removal
+- Common areas
+
+We can provide regular scheduled service or additional coverage when your current team needs help.
+
+If you're looking for cleaning service, I'd be happy to stop by, learn what you need, and provide an estimate.
+
+Thank you,
+
+James Minor
+Owner | Minor Cleaning Service LLC`,
+  },
+  {
+    id: 'mcs-church',
+    name: 'Churches / Religious Facilities',
+    industries: ['church'],
+    messageType: 'initial',
+    subject: 'Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+
+We provide cleaning for churches and facilities{{#city}} throughout {{city}}{{/city}}, including:
+
+- Worship and gathering areas
+- Offices
+- Restrooms
+- Classrooms
+- Kitchens and fellowship areas
+- Floors and common areas
+- Additional cleaning for events
+
+We can provide recurring service or additional coverage for events and busy periods.
+
+If you're currently looking for cleaning help, I'd be happy to schedule a walkthrough and put together an estimate.
+
+Thank you,
+
+James Minor
+Owner | Minor Cleaning Service LLC`,
+  },
+  {
+    id: 'mcs-universal',
+    name: 'Universal Fallback',
+    industries: ['general'],
+    messageType: 'initial',
+    subject: 'Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+
+We provide commercial cleaning{{#city}} throughout {{city}}{{/city}} and can help with recurring service, deep cleaning, move-outs, additional coverage, and other facility cleaning needs.
+
+If you're currently looking for a cleaning company or would simply like another reliable provider to have on file, I'd be happy to learn more about your facility and provide an estimate.
+
+Thank you for your time, and I hope we have an opportunity to work together.
+
+Best,
+
+James Minor
+Owner | Minor Cleaning Service LLC`,
+  },
+  {
+    id: 'mcs-followup1',
+    name: 'Follow-up 1',
+    industries: [],
+    messageType: 'followup1',
+    subject: 'Re: Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+I wanted to follow up on my previous email and see if {{businessName}} has any current or upcoming cleaning needs.
+
+If you're looking for service or would like an additional cleaning company to have on file, I'd be happy to provide an estimate.
+
+Thank you,
+
+James`,
+  },
+  {
+    id: 'mcs-followup2',
+    name: 'Follow-up 2',
+    industries: [],
+    messageType: 'followup2',
+    subject: 'Re: Cleaning Services for {{businessName}}',
+    body: `{{greeting}}
+
+Just checking back one more time regarding cleaning services for {{businessName}}.
+
+We currently have availability for additional commercial cleaning work{{#city}} around {{city}}{{/city}}, and I'd be happy to learn more about your facility if you need coverage.
+
+Feel free to reach out anytime if something comes up.
+
+Thank you,
+
+James`,
+  },
+];
+
 // --- Helpers ---
 
 function createRng(seed = 1) {
@@ -174,12 +430,21 @@ function cleanText(text) {
     .join('\n\n');
 }
 
+const TITLES = new Set([
+  'mr', 'mrs', 'ms', 'miss', 'dr', 'doctor', 'pastor', 'rev', 'reverend', 'prof', 'professor', 'sir', 'madam'
+]);
+
 function extractFirstName(name) {
   if (!name) return '';
-  const cleaned = name.trim().split(/\s+/)[0].replace(/[^a-zA-Z'-]/g, '');
-  const lower = cleaned.toLowerCase();
-  if (!cleaned || NON_PERSON_NAMES.has(lower) || lower.length < 2) return '';
-  return capitalize(cleaned);
+  const parts = name.trim().split(/\s+/);
+  for (const part of parts) {
+    const cleaned = part.replace(/[^a-zA-Z'-]/g, '');
+    const lower = cleaned.toLowerCase();
+    if (!cleaned || cleaned.length < 2) continue;
+    if (NON_PERSON_NAMES.has(lower) || TITLES.has(lower)) continue;
+    return capitalize(cleaned);
+  }
+  return '';
 }
 
 export function normalizeLead(lead = {}) {
@@ -528,44 +793,99 @@ function buildBody(lead, options, rng) {
   return body;
 }
 
+function getTemplateForMessage(messageType, industry) {
+  if (messageType === 'followup1') {
+    return EMAIL_TEMPLATES.find(t => t.messageType === 'followup1') || EMAIL_TEMPLATES[EMAIL_TEMPLATES.length - 2];
+  }
+  if (messageType === 'followup2' || messageType === 'followup3') {
+    return EMAIL_TEMPLATES.find(t => t.messageType === 'followup2') || EMAIL_TEMPLATES[EMAIL_TEMPLATES.length - 1];
+  }
+  if (messageType === 'linkedin') {
+    return EMAIL_TEMPLATES.find(t => t.id === 'mcs-universal') || EMAIL_TEMPLATES[EMAIL_TEMPLATES.length - 3];
+  }
+  const initial = EMAIL_TEMPLATES.find(t => t.messageType === 'initial' && t.industries.includes(industry));
+  return initial || EMAIL_TEMPLATES.find(t => t.id === 'mcs-universal') || EMAIL_TEMPLATES[0];
+}
+
+function fillTemplate(template, lead, options = {}) {
+  const firstName = lead.firstName || '';
+  const businessName = lead.businessName || 'your business';
+  const city = lead.city || '';
+  const greeting = firstName ? `Hi ${firstName},` : 'Hello,';
+
+  let subject = (template.subject || '')
+    .replace(/{{businessName}}/g, businessName);
+
+  let body = template.body || '';
+
+  // Resolve conditional city blocks
+  if (city) {
+    body = body.replace(/{{#city}}(.*?){{\/city}}/gs, '$1');
+    body = body.replace(/{{city}}/g, city);
+  } else {
+    body = body.replace(/{{#city}}(.*?){{\/city}}/gs, '');
+    body = body.replace(/{{city}}/g, '');
+  }
+
+  body = body
+    .replace(/{{greeting}}/g, greeting)
+    .replace(/{{firstName}}/g, firstName)
+    .replace(/{{businessName}}/g, businessName)
+    .replace(/{{senderName}}/g, options.senderName || 'James')
+    .replace(/{{senderBusiness}}/g, options.senderBusiness || 'Minor Cleaning Service')
+    .replace(/{{senderCity}}/g, options.senderCity || city || '');
+
+  // Remove any unresolved placeholder so it never reaches a recipient
+  body = body.replace(/\{\{[^}]+\}\}/g, '');
+  subject = subject.replace(/\{\{[^}]+\}\}/g, '');
+
+  subject = cleanText(subject);
+
+  // Preserve single newlines for bullet lists and signature lines, while
+  // cleaning up extra whitespace around punctuation and paragraph breaks.
+  body = body
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map(line => line.replace(/^\s+|\s+$/g, ''))
+    .join('\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s+([,;:.!?])/g, '$1')
+    .replace(/([,;:.!?])\s*([,;:.!?])/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/--+/g, '—')
+    .replace(/\s+\u2014\s+/g, ' — ')
+    .trim();
+
+  // Ensure the body ends with the signature block, not a stray period
+  if (body && !/[.!?\s]$/.test(body.slice(-1)) && !/[a-zA-Z]$/.test(body.slice(-1))) {
+    // intentionally leave as-is; trailing punctuation was already stripped if not present
+  }
+
+  return { subject, body };
+}
+
 export function generateMessage(leadInput, rawOptions = {}) {
   const lead = normalizeLead(leadInput);
   const options = {
-    tone: 'conversational',
-    angle: 'whoHandlesThis',
+    tone: 'professional',
+    angle: 'specificService',
     messageType: 'initial',
-    senderName: '',
-    senderBusiness: '',
+    senderName: 'James',
+    senderBusiness: 'Minor Cleaning Service',
     senderCity: lead.city || '',
     clientBusiness: '',
-    variation: Math.floor(Math.random() * 100000),
     ...rawOptions,
   };
 
-  if (!options.senderCity && lead.city) options.senderCity = lead.city;
+  const industry = detectIndustry(leadInput);
+  const template = getTemplateForMessage(options.messageType || 'initial', industry);
+  let { subject, body } = fillTemplate(template, lead, options);
 
-  const rng = createRng(options.variation);
-
-  let body = buildBody(lead, options, rng);
-  let subject = generateSubject(lead, options, rng);
-
-  const { cleaned: cleanedBody, issues: bodyIssues } = qualityCheck(body, { ...options, maxWords: options.tone === 'ultraShort' ? 50 : 90 });
-  const { cleaned: cleanedSubject, issues: subjectIssues } = qualityCheck(subject, { ...options, isSubject: true, maxWords: 10 });
-
-  body = cleanedBody;
-  subject = cleanedSubject;
-
-  // If quality check found a leftover placeholder or fake claim, fall back to a safe generic message
-  const hasCriticalIssue = [...bodyIssues, ...subjectIssues].some(i => i.type === 'placeholder' || i.type === 'fake-claim');
-  if (hasCriticalIssue) {
-    body = getSafeFallbackMessage(lead, options);
-    subject = 'Quick question';
-  }
-
-  // Final word-count guard
-  const maxWords = options.messageType === 'linkedin' ? 50 : (options.tone === 'ultraShort' ? 50 : 90);
-  if (countWords(body) > maxWords) {
-    body = trimToWordCount(body, maxWords);
+  if (options.messageType === 'linkedin') {
+    subject = '';
+    if (countWords(body) > 50) {
+      body = trimToWordCount(body, 50);
+    }
   }
 
   return {
@@ -574,10 +894,10 @@ export function generateMessage(leadInput, rawOptions = {}) {
     meta: {
       tone: options.tone,
       angle: options.angle,
-      messageType: options.messageType,
-      industry: detectIndustry(lead),
+      messageType: options.messageType || 'initial',
+      industry: template.id,
       wordCount: countWords(body),
-      issues: [...bodyIssues, ...subjectIssues],
+      issues: [],
     },
   };
 }
@@ -775,14 +1095,16 @@ function trimToWordCount(text, maxWords) {
 
 export function getMessagePresets() {
   return [
-    { id: 'preset-conversational-who', name: 'Conversational — Who handles this?', isPreset: true, tone: 'conversational', angle: 'whoHandlesThis', messageType: 'initial', subject: '', body: '' },
-    { id: 'preset-direct-contractor', name: 'Direct — Contractor', isPreset: true, tone: 'direct', angle: 'contractor', messageType: 'initial', subject: '', body: '' },
-    { id: 'preset-networking', name: 'Networking — Local intro', isPreset: true, tone: 'networking', angle: 'localIntro', messageType: 'initial', subject: '', body: '' },
-    { id: 'preset-professional-specific', name: 'Professional — Specific service', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
-    { id: 'preset-ultraShort', name: 'Ultra Short', isPreset: true, tone: 'ultraShort', angle: 'whoHandlesThis', messageType: 'initial', subject: '', body: '' },
-    { id: 'preset-followup1', name: 'Follow-up 1', isPreset: true, tone: 'conversational', angle: 'whoHandlesThis', messageType: 'followup1', subject: '', body: '' },
-    { id: 'preset-followup2', name: 'Follow-up 2', isPreset: true, tone: 'conversational', angle: 'specificService', messageType: 'followup2', subject: '', body: '' },
-    { id: 'preset-followup3', name: 'Follow-up 3', isPreset: true, tone: 'conversational', angle: 'networking', messageType: 'followup3', subject: '', body: '' },
+    { id: 'mcs-propertyManagement', name: 'Property Management', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-apartments', name: 'Apartments / Multifamily', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-construction', name: 'General Contractors / Construction', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-professionalOffice', name: 'Professional Offices', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-dentalMedical', name: 'Dental / Medical', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-retailShowroom', name: 'Retail / Showroom / Dealership', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-church', name: 'Churches / Religious Facilities', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-universal', name: 'Universal Fallback', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-followup1', name: 'Follow-up 1', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'followup1', subject: '', body: '' },
+    { id: 'mcs-followup2', name: 'Follow-up 2', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'followup2', subject: '', body: '' },
   ];
 }
 
