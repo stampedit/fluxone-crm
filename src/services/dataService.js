@@ -1,6 +1,8 @@
 // Business Search Service - Ready for Google API Integration
 // Mock implementation that can be easily swapped with real Google Places API
 
+import { getMessagePresets } from './messageGenerator';
+
 // Google API Integration Point - Replace this with real API when ready
 const USE_GOOGLE_API = false; // Set to true when you have Google API key
 
@@ -632,7 +634,7 @@ export const deleteClient = (id) => {
   return Promise.resolve(true);
 };
 
-export const getEmailTemplates = () => Promise.resolve(mockEmailTemplates);
+export const getEmailTemplates = () => Promise.resolve(getMessagePresets());
 
 export const getDashboardStats = () => {
   const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');

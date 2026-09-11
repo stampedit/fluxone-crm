@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react';
 import { getClients, addClient, updateClient, deleteClient, deleteAllClients } from '@/services/supabaseService';
 import { sendEmail, getEmailTemplates } from '@/services/dataService';
+import { generateMessage, changeCTA, changeAngle, getMessagePresets } from '@/services/messageGenerator';
+import { getCurrentUser } from '@/services/authService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 
@@ -41,6 +43,17 @@ export default function ClientsPage() {
   const [messageBody, setMessageBody] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [currentUser, setCurrentUser] = useState(null);
+
+  // Message generator options
+  const [tone, setTone] = useState('conversational');
+  const [angle, setAngle] = useState('whoHandlesThis');
+  const [messageType, setMessageType] = useState('initial');
+  const [senderName, setSenderName] = useState('');
+  const [senderBusiness, setSenderBusiness] = useState('');
+  const [senderCity, setSenderCity] = useState('');
+  const [clientBusiness, setClientBusiness] = useState('');
+  const [generationVariation, setGenerationVariation] = useState(1);
 
   useEffect(() => {
     fetchClients();
@@ -52,6 +65,12 @@ export default function ClientsPage() {
       const clientsData = clientsResult?.success !== undefined ? (clientsResult.data || []) : (Array.isArray(clientsResult) ? clientsResult : []);
       setClients(clientsData);
       setTemplates(templatesData || []);
+      const user = getCurrentUser();
+      if (user) {
+        setCurrentUser(user);
+        setSenderName(user.name || '');
+        setSenderBusiness(user.account?.name || '');
+      }
     } catch (error) {
       console.error('Error fetching data:', error);
       setClients([]);
@@ -161,13 +180,69 @@ export default function ClientsPage() {
     }
   };
 
-  const handleTemplateSelect = (templateId) => {
+  const makeGenerationOptions = (template, lead) => ({
+    tone: template?.tone || tone || 'conversational',
+    angle: template?.angle || angle || 'whoHandlesThis',
+    messageType: template?.messageType || messageType || 'initial',
+    senderName: senderName || currentUser?.name || '',
+    senderBusiness: senderBusiness || currentUser?.account?.name || '',
+    senderCity: senderCity || lead?.city || lead?.address?.split(',').pop()?.trim() || '',
+    clientBusiness: clientBusiness || '',
+    variation: generationVariation,
+  });
+
+  const generatePreview = (lead, templateId) => {
     const template = templates.find(t => t.id === templateId);
-    if (template) {
-      setSelectedTemplate(templateId);
-      setMessageSubject(template.subject);
-      setMessageBody(template.body);
-    }
+    const options = makeGenerationOptions(template, lead);
+    const result = generateMessage(lead, options);
+    setMessageSubject(result.subject);
+    setMessageBody(result.body);
+    setTone(options.tone);
+    setAngle(options.angle);
+    setMessageType(options.messageType);
+    setSelectedTemplate(templateId);
+    setGenerationVariation((generationVariation || 1) + 1);
+  };
+
+  const handleTemplateSelect = (templateId) => {
+    generatePreview(selectedClient, templateId);
+  };
+
+  const regenerateClientMessage = () => {
+    if (!selectedClient || !selectedTemplate) return;
+    generatePreview(selectedClient, selectedTemplate);
+  };
+
+  const shortenClientMessage = () => {
+    if (!selectedClient || !selectedTemplate) return;
+    const template = templates.find(t => t.id === selectedTemplate);
+    const options = { ...makeGenerationOptions(template, selectedClient), tone: 'ultraShort', variation: generationVariation + 1 };
+    const result = generateMessage(selectedClient, options);
+    setMessageSubject(result.subject);
+    setMessageBody(result.body);
+    setTone('ultraShort');
+    setGenerationVariation((generationVariation || 1) + 1);
+  };
+
+  const changeClientCTA = () => {
+    if (!selectedClient || !selectedTemplate) return;
+    const template = templates.find(t => t.id === selectedTemplate);
+    const options = makeGenerationOptions(template, selectedClient);
+    const result = changeCTA(selectedClient, { ...options, variation: (generationVariation || 1) + 1 });
+    setMessageSubject(result.subject);
+    setMessageBody(result.body);
+    setGenerationVariation((generationVariation || 1) + 1);
+  };
+
+  const changeClientAngle = () => {
+    if (!selectedClient || !selectedTemplate) return;
+    const template = templates.find(t => t.id === selectedTemplate);
+    const options = makeGenerationOptions(template, selectedClient);
+    const result = changeAngle(selectedClient, { ...options, variation: (generationVariation || 1) + 1 });
+    setMessageSubject(result.subject);
+    setMessageBody(result.body);
+    setAngle(result.meta.angle);
+    setGenerationVariation((generationVariation || 1) + 1);
   };
 
   const handleViewClientDetails = (client) => {
@@ -508,7 +583,7 @@ export default function ClientsPage() {
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                             <div>
                               <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
-                                Email Template (Optional)
+                                Message Template
                               </label>
                               <select
                                 value={selectedTemplate}
@@ -523,6 +598,53 @@ export default function ClientsPage() {
                                   </option>
                                 ))}
                               </select>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px' }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Tone</label>
+                                <select value={tone} onChange={(e) => setTone(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                  <option value="conversational">Conversational</option>
+                                  <option value="direct">Direct</option>
+                                  <option value="networking">Networking</option>
+                                  <option value="professional">Professional</option>
+                                  <option value="ultraShort">Ultra Short</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Angle</label>
+                                <select value={angle} onChange={(e) => setAngle(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                  <option value="whoHandlesThis">Who Handles This?</option>
+                                  <option value="localIntro">Local Introduction</option>
+                                  <option value="specificService">Specific Service</option>
+                                  <option value="contractor">Contractor</option>
+                                  <option value="networking">Networking</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Type</label>
+                                <select value={messageType} onChange={(e) => setMessageType(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                  <option value="initial">Initial</option>
+                                  <option value="followup1">Follow-up 1</option>
+                                  <option value="followup2">Follow-up 2</option>
+                                  <option value="followup3">Follow-up 3</option>
+                                  <option value="linkedin">LinkedIn</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px' }}>
+                              <input type="text" placeholder="Your name" value={senderName} onChange={(e) => setSenderName(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="input" style={{ fontSize: '13px' }} />
+                              <input type="text" placeholder="Your business" value={senderBusiness} onChange={(e) => setSenderBusiness(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="input" style={{ fontSize: '13px' }} />
+                              <input type="text" placeholder="Your city" value={senderCity} onChange={(e) => setSenderCity(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="input" style={{ fontSize: '13px' }} />
+                              <input type="text" placeholder="Managed client business (optional)" value={clientBusiness} onChange={(e) => setClientBusiness(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="input" style={{ fontSize: '13px' }} />
+                            </div>
+
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                              <button onClick={regenerateClientMessage} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Regenerate</button>
+                              <button onClick={shortenClientMessage} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Shorten</button>
+                              <button onClick={changeClientCTA} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Change CTA</button>
+                              <button onClick={changeClientAngle} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Change Angle</button>
                             </div>
 
                             <div>

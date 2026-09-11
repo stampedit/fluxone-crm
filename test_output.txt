@@ -1,0 +1,242 @@
+
+=== TEST 1: Conversational + Who Handles This (Apartment complex) ===
+Subject: Question about Sunnyside Apartments
+Word count: 62
+Quality issues: Added trailing punctuation.
+Body:
+  Hey there,
+  
+  Came across Sunnyside Apartments while looking through apartment properties around Sioux Falls.
+  
+  I'm James — I run Minor Cleaning Service here in Sioux Falls.
+  
+  My company works with apartment properties that need unit turns and common-area cleaning in the Sioux Falls area.
+  
+  Quick question — who handles cleaning vendors for your properties, or would that be someone else?
+  
+  Thanks, James.
+
+=== TEST 2: Direct + Contractor/Post-Construction (General Contractor) ===
+Subject: Quick question — Hometown Builders
+Word count: 59
+Quality issues: Added trailing punctuation.
+Body:
+  Quick question —
+  
+  Saw Hometown Builders listed as one of the general contractors around Sioux Falls.
+  
+  I'm James, owner of Minor Cleaning Service in Sioux Falls.
+  
+  I help general contractors with post-construction cleanup and final cleaning in the Sioux Falls area.
+  
+  Do you normally use your own crew for final cleaning, or do you subcontract that out?
+  
+  - James.
+
+=== TEST 3: Professional + Specific Service (Managed Client ABC Cleaning, Property Management) ===
+Subject: Cleaning question for Northland Property Management
+Word count: 48
+Quality issues: Added trailing punctuation.
+Body:
+  Hello,
+  
+  Found Northland Property Management while searching for property management companies in Minneapolis.
+  
+  I'm James, and I work with ABC Cleaning.
+  
+  ABC Cleaning handles turnovers and common-area cleaning for property management companies in the Minneapolis area.
+  
+  Is turnovers and common-area cleaning something your team ever outsources?
+  
+  Best, James.
+
+=== TEST 4: Honest generic intro (business name + city only) ===
+Subject: Question about Lakeside Dental
+Word count: 50
+Quality issues: Added trailing punctuation.
+Body:
+  Hey,
+  
+  Came across Lakeside Dental while looking through dental offices around Sioux Falls.
+  
+  I'm James with Minor Cleaning Service in Sioux Falls.
+  
+  We handle office and restroom cleaning for dental offices in the Sioux Falls area.
+  
+  Would that fall under you, or does someone else handle cleaning vendors?
+  
+  Thanks, James.
+
+=== TEST 5: Generate 10 messages for 10 different prospects ===
+-- 1. office | conversational/whoHandlesThis (58 words) --
+  Hi there,
+  
+  Came across Downtown Law Offices while looking through offices around Sioux Falls.
+  
+  I'm James, owner of Minor Cleaning Service in Sioux Falls.
+  
+  We work with offices like Downtown Law Offices on recurring office cleaning and break-room sanitizing in the Sioux Falls area.
+  
+  Would that fall under you, or does someone else handle cleaning vendors?
+  
+  Thanks, James.
+-- 2. dental | conversational/whoHandlesThis (56 words) --
+  Hey,
+  
+  Found Main Street Dental while searching for dental offices in Sioux Falls.
+  
+  I'm James — I run Minor Cleaning Service here in Sioux Falls.
+  
+  My company works with dental offices that need office and restroom cleaning in the Sioux Falls area.
+  
+  Would that fall under you, or does someone else handle cleaning vendors?
+  
+  Thanks, James.
+-- 3. retail | conversational/whoHandlesThis (46 words) --
+  Hey,
+  
+  Came across Riverside Retail Plaza while looking through retail spaces around Sioux Falls.
+  
+  I'm James, owner of Minor Cleaning Service in Sioux Falls.
+  
+  I help retail spaces with recurring cleaning and customer-facing spaces in the Sioux Falls area.
+  
+  Who handles vendor relationships there?
+  
+  Thanks, James.
+-- 4. medical | conversational/whoHandlesThis (56 words) --
+  Hey,
+  
+  Found Pine Ridge Medical while searching for medical offices in Sioux Falls.
+  
+  I'm James — I run Minor Cleaning Service here in Sioux Falls.
+  
+  I help medical offices with facility cleaning and common-area sanitizing in the Sioux Falls area.
+  
+  Do you handle cleaning vendors there, or is that someone else on your team?
+  
+  Thanks, James.
+-- 5. apartments | conversational/whoHandlesThis (64 words) --
+  Hey,
+  
+  Came across Oakwood Apartments while putting together a list of apartment properties in Sioux Falls.
+  
+  I'm James — I run Minor Cleaning Service here in Sioux Falls.
+  
+  My company works with apartment properties that need unit turns and common-area cleaning in the Sioux Falls area.
+  
+  Quick question — who handles cleaning vendors for your properties, or would that be someone else?
+  
+  Thanks, James.
+-- 6. construction | conversational/whoHandlesThis (53 words) --
+  Hi there,
+  
+  Came across Summit Construction while looking through construction companies around Sioux Falls.
+  
+  I'm James, owner of Minor Cleaning Service in Sioux Falls.
+  
+  I help construction companies with post-construction cleanup and punch-list cleaning in the Sioux Falls area.
+  
+  Who would be the best person to talk with about cleaning vendors?
+  
+  Thanks, James.
+-- 7. property_management | conversational/whoHandlesThis (57 words) --
+  Hey there,
+  
+  Came across Parkside Property Group while looking through property management companies around Sioux Falls.
+  
+  I'm James with Minor Cleaning Service in Sioux Falls.
+  
+  My company works with property management companies that need turnovers and common-area cleaning in the Sioux Falls area.
+  
+  Who would be the best person to talk with about cleaning vendors?
+  
+  Thanks, James.
+-- 8. retail | conversational/whoHandlesThis (60 words) --
+  Hey there,
+  
+  Saw Fitness First Gym listed as one of the retail spaces around Sioux Falls.
+  
+  I'm James — I run Minor Cleaning Service here in Sioux Falls.
+  
+  My company works with retail spaces that need recurring cleaning and customer-facing spaces in the Sioux Falls area.
+  
+  Who would be the best person to talk with about cleaning vendors?
+  
+  Thanks, James.
+-- 9. apartments | conversational/whoHandlesThis (56 words) --
+  Hey there,
+  
+  Came across Riverfront Condos while putting together a list of apartment properties in Sioux Falls.
+  
+  I'm James — I run Minor Cleaning Service here in Sioux Falls.
+  
+  We work with apartment properties like Riverfront Condos on unit turns and common-area cleaning in the Sioux Falls area.
+  
+  Who handles vendor relationships there?
+  
+  Talk soon, James.
+-- 10. contractors | conversational/whoHandlesThis (59 words) --
+  Hi there,
+  
+  Came across Johnson Contracting while putting together a list of general contractors in Sioux Falls.
+  
+  I'm James with Minor Cleaning Service in Sioux Falls.
+  
+  We work with general contractors like Johnson Contracting on post-construction cleanup and final cleaning in the Sioux Falls area.
+  
+  Who would be the best person to talk with about cleaning vendors?
+  
+  Thanks, James.
+
+=== LinkedIn example ===
+Subject: (none)
+Word count: 28
+Body:
+  Hi there, I'm James — I run Minor Cleaning Service here in Sioux Falls. Is cleaning handled in-house at Maple Grove Offices, or do you use a vendor?
+
+=== Follow-up sequence example ===
+-- INITIAL --
+Subject: Question about Cedar View Apartments
+Word count: 59
+Quality issues: Added trailing punctuation.
+Body:
+  Hi there,
+  
+  Came across Cedar View Apartments while looking through apartment properties around Sioux Falls.
+  
+  I'm James, owner of Minor Cleaning Service in Sioux Falls.
+  
+  We work with apartment properties like Cedar View Apartments on unit turns and common-area cleaning in the Sioux Falls area.
+  
+  Would that fall under you, or does someone else handle cleaning vendors?
+  
+  Thanks, James.
+-- FOLLOW-UP 1 --
+Subject: Following up
+Word count: 16
+Body:
+  Hey,
+  
+  Just bringing this back up in case it got buried.
+  
+  Who handles vendor relationships there?
+-- FOLLOW-UP 2 --
+Subject: One other thing
+Word count: 34
+Body:
+  Hey,
+  
+  One other reason I reached out — we also handle unit turns and common-area cleaning.
+  
+  Do you use an outside company for unit turns and common-area cleaning, or does your crew handle it?
+-- FOLLOW-UP 3 --
+Subject: Last note
+Word count: 26
+Quality issues: Added trailing punctuation.
+Body:
+  Hey,
+  
+  I'll leave you alone after this one. If you ever need unit turns and common-area cleaning, I'm happy to be a backup.
+  
+  Talk soon, James.
