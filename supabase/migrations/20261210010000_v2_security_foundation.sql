@@ -185,8 +185,12 @@ begin
   end loop;
 end $$;
 
--- 5. Allow every pipeline stage the UI uses. NOT VALID so legacy rows never block the migration.
+-- 5. Allow every pipeline stage the UI uses, plus the labels the legacy Leads page writes.
+--    NOT VALID so legacy rows never block the migration.
 alter table public.leads drop constraint if exists leads_status_check;
 alter table public.leads add constraint leads_status_check
-  check (status in ('new', 'contacted', 'meeting_booked', 'walkthrough', 'interested', 'won', 'lost', 'client'))
+  check (status in (
+    'new', 'contacted', 'meeting_booked', 'walkthrough', 'interested', 'won', 'lost', 'client',
+    'Lead', 'Contacted', 'Prospect', 'Client', 'Lost', 'Scheduled', 'No email found'
+  ))
   not valid;
