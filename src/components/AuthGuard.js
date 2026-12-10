@@ -11,19 +11,37 @@ export default function AuthGuard({ children }) {
 
   useEffect(() => {
     let active = true;
+    const stuck = setTimeout(() => {
+      if (active) setState({ status: 'error', message: 'Could not verify your session. Check your connection and try again.' });
+    }, 15000);
     verifySession().then((result) => {
+      clearTimeout(stuck);
       if (!active) return;
       if (result.status === 'signed_out') router.replace('/login');
       setState(result);
     });
-    return () => { active = false; };
+    return () => { active = false; clearTimeout(stuck); };
   }, [attempt, router]);
 
   useEffect(() => {
     const { data } = onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') router.replace('/login');
+      if (event === 'SIGNED_OUT') {
+        setState({ status: 'signed_out' });
+        router.replace('/login');
+      }
     });
-    return () => data?.subscription?.unsubscribe();
+    // Back/forward cache restores a frozen page; re-verify instead of trusting it.
+    const onPageShow = (e) => {
+      if (e.persisted) {
+        setState({ status: 'loading' });
+        setAttempt((n) => n + 1);
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      data?.subscription?.unsubscribe();
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, [router]);
 
   const retry = () => {
