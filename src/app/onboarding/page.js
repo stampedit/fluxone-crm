@@ -71,7 +71,7 @@ export default function OnboardingPage() {
     }
     
     if (user.onboardingComplete) {
-      router.push('/dashboard');
+      router.push('/');
       return;
     }
     
@@ -91,7 +91,7 @@ export default function OnboardingPage() {
       if (currentStep === onboardingSteps.length - 1) {
         // Complete onboarding
         await completeOnboarding();
-        router.push('/dashboard');
+        router.push('/');
       } else {
         setCurrentStep(currentStep + 1);
       }
