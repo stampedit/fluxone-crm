@@ -76,13 +76,16 @@ export function createSafeFetch({ isBlocked = isBlockedAddress, resolve = dns.lo
         lookup,
         timeout: timeoutMs,
       });
+      const fail = (err) => { clearTimeout(deadline); reject(err); };
+      const done = (value) => { clearTimeout(deadline); resolvePromise(value); };
+      const deadline = setTimeout(() => req.destroy(new Error('Request timed out')), timeoutMs);
       req.on('timeout', () => req.destroy(new Error('Request timed out')));
-      req.on('error', reject);
+      req.on('error', fail);
       req.on('response', (res) => {
         const status = res.statusCode || 0;
         if (status >= 300 && status < 400 && res.headers.location) {
           res.resume();
-          return resolvePromise({ status, location: res.headers.location, headers: res.headers });
+          return done({ status, location: res.headers.location, headers: res.headers });
         }
         const chunks = [];
         let size = 0;
@@ -90,12 +93,12 @@ export function createSafeFetch({ isBlocked = isBlockedAddress, resolve = dns.lo
           size += chunk.length;
           if (size > maxBytes) {
             req.destroy();
-            return resolvePromise({ status, headers: res.headers, body: Buffer.concat(chunks).toString('utf8'), truncated: true });
+            return done({ status, headers: res.headers, body: Buffer.concat(chunks).toString('utf8'), truncated: true });
           }
           chunks.push(chunk);
         });
-        res.on('end', () => resolvePromise({ status, headers: res.headers, body: Buffer.concat(chunks).toString('utf8'), truncated: false }));
-        res.on('error', reject);
+        res.on('end', () => done({ status, headers: res.headers, body: Buffer.concat(chunks).toString('utf8'), truncated: false }));
+        res.on('error', fail);
       });
       req.end();
     });

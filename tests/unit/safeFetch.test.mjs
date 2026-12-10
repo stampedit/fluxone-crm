@@ -43,6 +43,11 @@ describe('safeFetch', () => {
         return res.end('x'.repeat(5000));
       }
       if (req.url === '/slow') return setTimeout(() => res.end('late'), 2000);
+      if (req.url === '/drip') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        const t = setInterval(() => res.write('x'), 100);
+        return setTimeout(() => { clearInterval(t); res.end(); }, 3000);
+      }
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end('<a href="mailto:hello@acme.test">mail</a>');
     });
@@ -83,6 +88,12 @@ describe('safeFetch', () => {
     const res = await testFetch(`http://127.0.0.1:${port}/big`, { maxBytes: 1000 });
     expect(res.truncated).toBe(true);
     expect(res.text.length).toBeLessThanOrEqual(1000);
+  });
+
+  it('enforces a hard deadline on slowly streamed bodies', async () => {
+    const started = Date.now();
+    await expect(testFetch(`http://127.0.0.1:${port}/drip`, { timeoutMs: 500 })).rejects.toThrow(/timed out/);
+    expect(Date.now() - started).toBeLessThan(1500);
   });
 
   it('times out', async () => {
