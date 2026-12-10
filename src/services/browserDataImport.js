@@ -2,6 +2,7 @@
 // and copies them into Supabase. Originals are archived (renamed), never deleted.
 import { getLeads, addLead, updateLead, getClients, addClient, getLeadGroups, addLeadGroup } from '@/services/supabaseService'
 import { isValidUUID } from '@/utils/safeSupabase'
+import { getCurrentUserSync } from '@/services/authService'
 
 const KEYS = {
   leads: 'fluxone_leads',
@@ -65,8 +66,13 @@ const archive = (key) => {
   localStorage.removeItem(key)
 }
 
+// Records saved by another workspace in this browser are left alone (not imported, not archived).
+const fromOtherWorkspace = (record, accountId) => Boolean(record.account_id) && record.account_id !== accountId
+
 export const importBrowserData = async () => {
   const d = readAll()
+  const accountId = getCurrentUserSync()?.account_id
+  if (!accountId) throw new Error('You are signed out. Sign in again.')
   const result = { groupsImported: 0, leadsImported: 0, leadsSkipped: 0, clientsImported: 0, clientsSkipped: 0, leadsUpdated: 0, failures: [] }
   const failedKeys = new Set()
   const failure = (key, label, error) => {
@@ -93,6 +99,10 @@ export const importBrowserData = async () => {
   const dbLeadKeys = new Map(dbLeads.map((l) => [leadKey(l), l.id]))
   const leadIdMap = {}
   for (const l of d.leads) {
+    if (fromOtherWorkspace(l, accountId)) {
+      failure(KEYS.leads, `Lead "${l.business_name || l.businessName}"`, 'belongs to a different workspace; left in this browser')
+      continue
+    }
     const key = leadKey(l)
     if (dbLeadKeys.has(key)) {
       leadIdMap[l.id] = dbLeadKeys.get(key)
@@ -111,6 +121,10 @@ export const importBrowserData = async () => {
   // Clients
   const dbClientKeys = new Set((await getClients()).map(clientKey))
   for (const c of d.clients) {
+    if (fromOtherWorkspace(c, accountId)) {
+      failure(KEYS.clients, `Client "${c.business_name || c.businessName}"`, 'belongs to a different workspace; left in this browser')
+      continue
+    }
     if (dbClientKeys.has(clientKey(c))) { result.clientsSkipped++; continue }
     try {
       await addClient(c)
@@ -128,11 +142,17 @@ export const importBrowserData = async () => {
   const overrideKeys = [KEYS.groupAssignments, KEYS.statusUpdates, KEYS.followUps, KEYS.scheduleNotes, KEYS.notes, KEYS.tags]
   for (const rawId of ids) {
     const id = leadIdMap[rawId] || rawId
-    if (!isValidUUID(String(id)) || !dbLeadIds.has(id)) continue // lead no longer exists
+    if (!isValidUUID(String(id)) || !dbLeadIds.has(id)) {
+      // Keep these browser changes: the lead wasn't imported or isn't visible in this workspace.
+      overrideKeys.forEach((k) => failedKeys.add(k))
+      result.failures.push(`Pipeline changes for lead ${rawId}: lead not found in this workspace; left in this browser`)
+      continue
+    }
     const current = dbById.get(id) || {}
     const patch = {}
     const status = d.statusUpdates[rawId]
-    if (VALID_STATUSES.includes(status) && status !== current.status) patch.status = status
+    // Only fill in a stage the database never advanced; never move a lead backwards.
+    if (VALID_STATUSES.includes(status) && (!current.status || current.status === 'new') && status !== current.status) patch.status = status
     if (d.followUps[rawId] && !current.follow_up_date) patch.follow_up_date = d.followUps[rawId]
     if (d.scheduleNotes[rawId] && !current.schedule_notes) patch.schedule_notes = d.scheduleNotes[rawId]
     const group = groupIdMap[d.groupAssignments[rawId]]
