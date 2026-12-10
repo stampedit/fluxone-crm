@@ -1,3 +1,4 @@
+import { authFetch } from '@/lib/apiClient';
 // Business Search Service - Ready for Google API Integration
 // Mock implementation that can be easily swapped with real Google Places API
 
@@ -776,68 +777,21 @@ export const getUnreadMessageCount = (userId) => {
 };
 
 // Google Places API integration
-export const searchBusinesses = async (query) => {
-  try {
-    console.log('=== GOOGLE PLACES API SEARCH ===');
-    console.log('Query received:', query);
-    
-    // Check if Google API key is available
-    const apiKey = process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
-    
-    if (apiKey && apiKey !== 'your_google_api_key_here') {
-      console.log('Using real Google Places API...');
-      try {
-        return await searchWithRealGoogleAPI(query, apiKey);
-      } catch (googleError) {
-        console.warn('Google API call failed:', googleError);
-        return [
-          {
-            place_id: 'google_api_error',
-            name: 'Google API Error',
-            address: `Error: ${googleError.message}`,
-            phone: '',
-            website: '',
-            rating: 0,
-            isSetupMessage: true,
-            message: `Google Places API error: ${googleError.message}. Please check your API key and billing status.`
-          }
-        ];
-      }
-    } else {
-      console.log('Google API key not found, showing setup message...');
-      console.log('Set NEXT_PUBLIC_GOOGLE_PLACES_API_KEY in your environment variables to use real Google API');
-      return [
-        {
-          place_id: 'setup_required',
-          name: 'Google Places API Setup Required',
-          address: 'Add your Google API key to search real businesses',
-          phone: '',
-          website: '',
-          rating: 0,
-          isSetupMessage: true,
-          message: 'To search for real businesses, you need to add your Google Places API key to the environment variables.'
-        }
-      ];
-    }
-  } catch (error) {
-    console.warn('=== GOOGLE PLACES API WARNING ===', error);
-    return [
-      {
-        place_id: 'search_error',
-        name: 'Search Error',
-        address: `Error: ${error.message}`,
-        phone: '',
-        website: '',
-        rating: 0,
-        isSetupMessage: true,
-        message: `Search failed: ${error.message}. Please try again.`
-      }
-    ];
-  }
-};
+export const searchBusinesses = async (query) => searchWithRealGoogleAPI(query);
+
+const setupCard = (place_id, name, message) => [{
+  place_id,
+  name,
+  address: message,
+  phone: '',
+  website: '',
+  rating: 0,
+  isSetupMessage: true,
+  message,
+}];
 
 // Real Google Places API integration (using server-side API route)
-const searchWithRealGoogleAPI = async (query, apiKey) => {
+const searchWithRealGoogleAPI = async (query) => {
   try {
     console.log('=== GOOGLE PLACES API CALL (SERVER-SIDE) ===');
     console.log('Query:', query);
@@ -866,17 +820,16 @@ const searchWithRealGoogleAPI = async (query, apiKey) => {
     
     console.log('API URL:', apiUrl);
     
-    const response = await fetch(apiUrl, {
-      method: 'GET',
-      headers: {
-        'Accept': 'application/json',
-      }
-    });
+    const response = await authFetch(apiUrl, { headers: { Accept: 'application/json' } });
     
     console.log('Response status:', response.status);
     
     if (!response.ok) {
-      const errorData = await response.json();
+      const errorData = await response.json().catch(() => ({}));
+      if (errorData.code === 'not_configured') {
+        return setupCard('setup_required', 'Google Places API Setup Required',
+          'Business search is not configured. An admin needs to set GOOGLE_PLACES_API_KEY on the server.');
+      }
       throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
     }
     
@@ -981,64 +934,17 @@ const parseSearchQuery = (query) => {
 
 
 // Hunter.io API integration for email finding
+// Returns Hunter.io domain-search data, or null when unavailable/not configured.
+// Never fabricates contacts.
 export const findEmail = async (domain) => {
   try {
-    console.log('Finding email for domain:', domain);
-    
-    const apiKey = process.env.NEXT_PUBLIC_HUNTER_API_KEY;
-    
-    if (apiKey && apiKey !== 'your_hunter_api_key_here') {
-      // Use server-side API route to avoid CORS
-      try {
-        const response = await fetch(`/api/hunter-email?domain=${encodeURIComponent(domain)}`);
-        const data = await response.json();
-        
-        if (data.error) {
-          console.log('Hunter.io error for domain', domain, ':', data.error);
-          return null;
-        }
-        
-        console.log('Hunter.io API response:', data);
-        return data.data || data;
-      } catch (fetchErr) {
-        console.log('Hunter.io fetch failed for domain', domain, ':', fetchErr.message);
-        return null;
-      }
-    } else {
-      // Fallback to mock response with realistic contact data
-      console.log('Hunter API key not found, using mock response...');
-      const mockNames = [
-        { first: 'John', last: 'Smith', position: 'Owner', department: 'executive', seniority: 'owner' },
-        { first: 'Sarah', last: 'Johnson', position: 'Office Manager', department: 'operations', seniority: 'manager' },
-        { first: 'Mike', last: 'Davis', position: 'General Manager', department: 'operations', seniority: 'manager' },
-        { first: 'Emily', last: 'Brown', position: 'Marketing Director', department: 'marketing', seniority: 'director' },
-        { first: 'David', last: 'Wilson', position: 'CEO', department: 'executive', seniority: 'c-level' },
-      ];
-      const mockEmails = mockNames.map((person, i) => ({
-        value: `${person.first.toLowerCase()}.${person.last.toLowerCase()}@${domain}`,
-        first_name: person.first,
-        last_name: person.last,
-        position: person.position,
-        department: person.department,
-        seniority: person.seniority,
-        confidence: 90 - i * 10,
-        linkedin: `https://linkedin.com/in/${person.first.toLowerCase()}-${person.last.toLowerCase()}`,
-        twitter: i < 2 ? `https://twitter.com/${person.first.toLowerCase()}${person.last.toLowerCase()}` : null,
-        phone_number: i === 0 ? null : null,
-        sources: [{ domain: domain }],
-      }));
-      const mockEmailResponse = {
-        domain: domain,
-        emails: mockEmails,
-      };
-      
-      await new Promise(resolve => setTimeout(resolve, 800));
-      
-      return mockEmailResponse;
-    }
-  } catch (error) {
-    console.warn('Error finding email:', error);
-    throw new Error('Failed to find email address');
+    const response = await authFetch(`/api/hunter-email?domain=${encodeURIComponent(domain)}`);
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (data.error) return null;
+    return data.data || data;
+  } catch {
+    return null;
   }
 };
 
@@ -1055,7 +961,7 @@ const cleanDomain = (website) => {
 const scrapeEmailsFromWebsite = async (website) => {
   if (!website) return [];
   try {
-    const response = await fetch(`/api/scrape-emails?website=${encodeURIComponent(website)}`);
+    const response = await authFetch(`/api/scrape-emails?website=${encodeURIComponent(website)}`);
     if (!response.ok) return [];
     const data = await response.json();
     return data.emails || [];
@@ -1068,7 +974,7 @@ const scrapeEmailsFromWebsite = async (website) => {
 // Fetch place details from our server-side API
 const fetchPlaceDetails = async (placeId) => {
   try {
-    const response = await fetch(`/api/google-places/details?place_id=${placeId}`);
+    const response = await authFetch(`/api/google-places/details?place_id=${encodeURIComponent(placeId)}`);
     if (!response.ok) return null;
     const data = await response.json();
     return data.result || null;

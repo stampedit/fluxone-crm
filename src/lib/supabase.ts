@@ -1,23 +1,35 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, SupabaseClient } from '@supabase/supabase-js'
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+// Created lazily so builds and server prerenders don't need Supabase env vars;
+// any real use without configuration fails loudly instead of silently.
+let client: SupabaseClient | null = null
 
-// Debug environment variables
-console.log('=== SUPABASE CLIENT INITIALIZATION ===');
-console.log('Supabase URL:', supabaseUrl ? 'Present' : 'Missing');
-console.log('Supabase Key:', supabaseAnonKey ? 'Present' : 'Missing');
+export const isSupabaseConfigured = () =>
+  Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY))
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  console.error('Supabase environment variables not properly configured');
+export const getSupabase = (): SupabaseClient => {
+  if (client) return client
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+  if (!url || !key) {
+    throw new Error('Supabase is not configured (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY).')
+  }
+  client = createClient(url, key, {
+    auth: {
+      autoRefreshToken: true,
+      persistSession: true,
+      detectSessionInUrl: true,
+      storageKey: 'fluxone-auth-token',
+    },
+  })
+  return client
 }
 
-export const supabase = createClient(supabaseUrl || '', supabaseAnonKey || '', {
-  auth: {
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: true,
-    storageKey: 'fluxone-auth-token',
+export const supabase = new Proxy({} as SupabaseClient, {
+  get(_target, prop) {
+    const real = getSupabase() as unknown as Record<string | symbol, unknown>
+    const value = real[prop] as unknown
+    return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(real) : value
   },
 })
 

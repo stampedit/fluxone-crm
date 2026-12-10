@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getLeads, updateLead, deleteLead, convertLeadToClient } from '@/services/supabaseService';
+import { getLeads, updateLead, deleteLead, convertLeadToClient, getLeadGroups, addLeadGroup, deleteLeadGroup } from '@/services/supabaseService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 import { useRouter } from 'next/navigation';
@@ -45,91 +45,78 @@ export default function PipelinePage() {
   useEffect(() => {
     fetchLeads();
     fetchGroups();
-    try {
-      const storedNotes = localStorage.getItem('lead_notes');
-      if (storedNotes) setLeadNotes(JSON.parse(storedNotes));
-      const storedTags = localStorage.getItem('lead_tags');
-      if (storedTags) setLeadTags(JSON.parse(storedTags));
-    } catch {}
   }, []);
 
-  const fetchGroups = () => {
+  const patchLead = (leadId, patch) => {
+    setLeads(prev => prev.map(l => l.id === leadId ? { ...l, ...patch } : l));
+    setSelectedLead(prev => prev && prev.id === leadId ? { ...prev, ...patch } : prev);
+  };
+
+  // Saves to the database first; local state only changes once the save succeeds.
+  const saveLeadFields = async (leadId, patch) => {
     try {
-      const stored = localStorage.getItem('lead_groups');
-      const parsed = stored ? JSON.parse(stored) : [];
-      setGroups(Array.isArray(parsed) ? parsed : []);
+      const saved = await updateLead(leadId, patch);
+      patchLead(leadId, patch);
+      return saved;
+    } catch {
+      return null;
+    }
+  };
+
+  const fetchGroups = async () => {
+    try {
+      setGroups(await getLeadGroups());
     } catch {
       setGroups([]);
     }
   };
 
-  const saveGroups = (updated) => {
-    localStorage.setItem('lead_groups', JSON.stringify(updated));
-    setGroups(updated);
-  };
-
-  const handleCreateGroup = () => {
+  const handleCreateGroup = async () => {
     if (!newGroupName.trim()) return;
-    const group = { id: Date.now().toString(), name: newGroupName.trim(), color: newGroupColor };
-    saveGroups([...groups, group]);
-    setNewGroupName('');
-    setShowGroupModal(false);
-  };
-
-  const handleDeleteGroup = (groupId) => {
-    saveGroups(groups.filter(g => g.id !== groupId));
-    if (selectedGroup === groupId) setSelectedGroup(null);
-  };
-
-  const handleAssignGroup = async (leadId, groupId) => {
     try {
-      // Store group assignment in localStorage since leads table doesn't have group_id column
-      const groupAssignments = JSON.parse(localStorage.getItem('lead_group_assignments') || '{}');
-      groupAssignments[leadId] = groupId;
-      localStorage.setItem('lead_group_assignments', JSON.stringify(groupAssignments));
-      
-      setLeads(leads.map(l => l.id === leadId ? { ...l, group_id: groupId } : l));
-      if (selectedLead && selectedLead.id === leadId) {
-        setSelectedLead({ ...selectedLead, group_id: groupId });
-      }
-    } catch (error) {
-      console.error('Error assigning group:', error);
+      const group = await addLeadGroup({ name: newGroupName.trim(), color: newGroupColor });
+      setGroups(prev => [...prev, group]);
+      setNewGroupName('');
+      setShowGroupModal(false);
+    } catch {
+      // DataErrorBanner shows the failure.
     }
   };
 
-  const handleAddNote = (leadId) => {
+  const handleDeleteGroup = async (groupId) => {
+    try {
+      await deleteLeadGroup(groupId);
+      setGroups(prev => prev.filter(g => g.id !== groupId));
+      setLeads(prev => prev.map(l => l.group_id === groupId ? { ...l, group_id: null } : l));
+      if (selectedGroup === groupId) setSelectedGroup(null);
+    } catch {
+      // DataErrorBanner shows the failure.
+    }
+  };
+
+  const handleAssignGroup = (leadId, groupId) => saveLeadFields(leadId, { group_id: groupId || null });
+
+  const handleAddNote = async (leadId) => {
     if (!newNote.trim()) return;
     const note = { id: Date.now().toString(), text: newNote.trim(), createdAt: new Date().toISOString() };
-    const updated = { ...leadNotes, [leadId]: [...(leadNotes[leadId] || []), note] };
-    setLeadNotes(updated);
-    localStorage.setItem('lead_notes', JSON.stringify(updated));
-    setNewNote('');
-  };
-
-  const handleAddTag = (leadId) => {
-    if (!newTag.trim()) return;
-    const tag = newTag.trim().toLowerCase().replace(/\s+/g, '-');
-    const updated = { ...leadTags, [leadId]: [...(leadTags[leadId] || []), tag] };
-    setLeadTags(updated);
-    localStorage.setItem('lead_tags', JSON.stringify(updated));
-    setNewTag('');
-  };
-
-  const handleSetFollowUp = async (leadId, date) => {
-    try {
-      // Store follow-up date in localStorage since leads table doesn't have follow_up_date column
-      const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      followUps[leadId] = date;
-      localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
-      
-      setLeads(leads.map(l => l.id === leadId ? { ...l, follow_up_date: date } : l));
-      if (selectedLead && selectedLead.id === leadId) {
-        setSelectedLead({ ...selectedLead, follow_up_date: date });
-      }
-    } catch (error) {
-      console.error('Error setting follow-up:', error);
+    const notes = [...(leadNotes[leadId] || []), note];
+    if (await saveLeadFields(leadId, { note_entries: notes })) {
+      setLeadNotes(prev => ({ ...prev, [leadId]: notes }));
+      setNewNote('');
     }
   };
+
+  const handleAddTag = async (leadId) => {
+    if (!newTag.trim()) return;
+    const tag = newTag.trim().toLowerCase().replace(/\s+/g, '-');
+    const tags = [...(leadTags[leadId] || []), tag];
+    if (await saveLeadFields(leadId, { tags })) {
+      setLeadTags(prev => ({ ...prev, [leadId]: tags }));
+      setNewTag('');
+    }
+  };
+
+  const handleSetFollowUp = (leadId, date) => saveLeadFields(leadId, { follow_up_date: date || null });
 
   const getFollowUpStatus = (date) => {
     if (!date) return null;
@@ -146,19 +133,9 @@ export default function PipelinePage() {
     try {
       const result = await getLeads();
       const leadsArray = result?.success !== undefined ? (result.data || []) : (Array.isArray(result) ? result : []);
-      // Merge in group assignments, follow-up dates, schedule notes, and status from localStorage
-      const groupAssignments = JSON.parse(localStorage.getItem('lead_group_assignments') || '{}');
-      const followUpDates = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      const scheduleNotes = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-      const leadStatusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-      const leadsWithGroups = leadsArray.map(l => ({
-        ...l,
-        group_id: groupAssignments[l.id] || null,
-        status: leadStatusUpdates[l.id] || l.status || 'new',
-        follow_up_date: followUpDates[l.id] || l.follow_up_date || null,
-        schedule_notes: scheduleNotes[l.id] || l.schedule_notes || null
-      }));
-      setLeads(leadsWithGroups);
+      setLeads(leadsArray);
+      setLeadNotes(Object.fromEntries(leadsArray.map(l => [l.id, Array.isArray(l.note_entries) ? l.note_entries : []])));
+      setLeadTags(Object.fromEntries(leadsArray.map(l => [l.id, Array.isArray(l.tags) ? l.tags : []])));
     } catch (error) {
       console.error('Error fetching leads:', error);
       setLeads([]);
@@ -190,35 +167,19 @@ export default function PipelinePage() {
     const currentStatus = draggedLead.status?.toLowerCase() || 'new';
     if (currentStatus === stageId) return;
 
-    // Save to localStorage first
-    const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-    statusUpdates[draggedLead.id] = stageId;
-    localStorage.setItem('lead_status_updates', JSON.stringify(statusUpdates));
-    
-    setLeads(leads.map(l => l.id === draggedLead.id ? { ...l, status: stageId } : l));
+    const lead = draggedLead;
     setDraggedLead(null);
-
-    // Try Supabase (non-blocking)
-    try {
-      await updateLead(draggedLead.id, { status: stageId });
-    } catch (error) {
-      console.error('Error updating lead status:', error);
-    }
+    await handleStatusChange(lead.id, stageId);
   };
 
+  // Optimistic move; reverted if the database rejects it.
   const handleStatusChange = async (leadId, newStatus) => {
-    // Save to localStorage first
-    const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-    statusUpdates[leadId] = newStatus;
-    localStorage.setItem('lead_status_updates', JSON.stringify(statusUpdates));
-    
-    setLeads(leads.map(l => l.id === leadId ? { ...l, status: newStatus } : l));
-
-    // Try Supabase (non-blocking)
+    const previous = leads.find(l => l.id === leadId)?.status;
+    patchLead(leadId, { status: newStatus });
     try {
       await updateLead(leadId, { status: newStatus });
-    } catch (error) {
-      console.error('Error updating status:', error);
+    } catch {
+      patchLead(leadId, { status: previous });
     }
   };
 
@@ -227,32 +188,12 @@ export default function PipelinePage() {
   const handleDeleteLead = async (leadId) => {
     if (!isMobile() && !confirm('Delete this lead permanently?')) return;
     
-    // Remove from local state immediately
-    setLeads(leads.filter(l => l.id !== leadId));
-    setShowDetails(false);
-    
-    // Clean up localStorage entries
-    const groupAssignments = JSON.parse(localStorage.getItem('lead_group_assignments') || '{}');
-    delete groupAssignments[leadId];
-    localStorage.setItem('lead_group_assignments', JSON.stringify(groupAssignments));
-    
-    const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-    delete followUps[leadId];
-    localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
-    
-    const scheduleNotesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-    delete scheduleNotesMap[leadId];
-    localStorage.setItem('lead_schedule_notes', JSON.stringify(scheduleNotesMap));
-    
-    const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-    delete statusUpdates[leadId];
-    localStorage.setItem('lead_status_updates', JSON.stringify(statusUpdates));
-    
-    // Try to delete from Supabase (non-blocking)
     try {
       await deleteLead(leadId);
-    } catch (error) {
-      console.error('Error deleting lead from Supabase:', error);
+      setLeads(prev => prev.filter(l => l.id !== leadId));
+      setShowDetails(false);
+    } catch {
+      // DataErrorBanner shows the failure; the lead stays visible.
     }
   };
 
@@ -864,40 +805,12 @@ export default function PipelinePage() {
                       const dateTime = meetingTime ? `${meetingDate}T${meetingTime}` : meetingDate;
                       const newStatus = meetingType === 'meeting' ? 'meeting_booked' : 'walkthrough';
                       
-                      // Save to localStorage first (always works)
-                      const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-                      followUps[selectedLead.id] = dateTime;
-                      localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
-                      
-                      const meetingNotesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-                      meetingNotesMap[selectedLead.id] = meetingNotes;
-                      localStorage.setItem('lead_schedule_notes', JSON.stringify(meetingNotesMap));
-                      
-                      const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-                      statusUpdates[selectedLead.id] = newStatus;
-                      localStorage.setItem('lead_status_updates', JSON.stringify(statusUpdates));
-                      
-                      // Update local state immediately
-                      setLeads(leads.map(l => l.id === selectedLead.id ? {
-                        ...l,
-                        status: newStatus,
-                        follow_up_date: dateTime,
-                        schedule_notes: meetingNotes
-                      } : l));
-                      setSelectedLead({
-                        ...selectedLead,
+                      const saved = await saveLeadFields(selectedLead.id, {
                         status: newStatus,
                         follow_up_date: dateTime,
                         schedule_notes: meetingNotes
                       });
-                      setShowMeetingModal(false);
-                      
-                      // Try to update status in Supabase (non-blocking)
-                      try {
-                        await updateLead(selectedLead.id, { status: newStatus });
-                      } catch (error) {
-                        console.error('Error updating lead status in Supabase:', error);
-                      }
+                      if (saved) setShowMeetingModal(false);
                     }}
                     className="btn btn-primary"
                     style={{ flex: 1 }}

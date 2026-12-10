@@ -36,17 +36,7 @@ export default function SchedulePage() {
       const result = await getLeads();
       // Handle both wrapped (safeSupabaseCall) and raw array results
       const leadsArray = result?.success !== undefined ? (result.data || []) : (Array.isArray(result) ? result : []);
-      // Merge in follow_up_date, schedule_notes, and status from localStorage (not all in Supabase schema)
-      const followUpDates = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      const scheduleNotesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-      const leadStatusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-      const leadsWithDates = leadsArray.map(l => ({
-        ...l,
-        status: leadStatusUpdates[l.id] || l.status || 'new',
-        follow_up_date: followUpDates[l.id] || l.follow_up_date || null,
-        schedule_notes: scheduleNotesMap[l.id] || l.schedule_notes || null,
-      }));
-      setLeads(leadsWithDates);
+      setLeads(leadsArray);
     } catch (error) {
       console.error('Error fetching leads:', error);
       setLeads([]);
@@ -111,38 +101,19 @@ export default function SchedulePage() {
     const dateTime = scheduleTime ? `${scheduleDate}T${scheduleTime}` : scheduleDate;
     const newStatus = scheduleType === 'meeting' ? 'meeting_booked' : 'walkthrough';
     
-    // Save to localStorage first (always works)
-    const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-    followUps[scheduleLead.id] = dateTime;
-    localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
-    
-    const notesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-    notesMap[scheduleLead.id] = scheduleNotes;
-    localStorage.setItem('lead_schedule_notes', JSON.stringify(notesMap));
-    
-    setLeads(leads.map(l => l.id === scheduleLead.id ? { 
-      ...l, 
-      status: newStatus, 
-      follow_up_date: dateTime,
-      schedule_notes: scheduleNotes 
-    } : l));
-    setShowScheduleModal(false);
-    
-    // Try to update status in Supabase (non-blocking)
+    const patch = { status: newStatus, follow_up_date: dateTime, schedule_notes: scheduleNotes };
     try {
-      await updateLead(scheduleLead.id, { status: newStatus });
-    } catch (error) {
-      console.error('Error updating lead status in Supabase:', error);
+      await updateLead(scheduleLead.id, patch);
+      setLeads(prev => prev.map(l => l.id === scheduleLead.id ? { ...l, ...patch } : l));
+      setShowScheduleModal(false);
+    } catch {
+      // DataErrorBanner shows the failure; the modal stays open.
     }
   };
 
   const handleCancelMeeting = async (leadId) => {
     try {
-      await updateLead(leadId, { status: 'contacted' });
-      // Remove follow_up_date from localStorage
-      const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      delete followUps[leadId];
-      localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
+      await updateLead(leadId, { status: 'contacted', follow_up_date: null });
       setLeads(leads.map(l => l.id === leadId ? { ...l, status: 'contacted', follow_up_date: null } : l));
       setShowDetails(false);
     } catch (error) {

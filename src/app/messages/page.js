@@ -5,6 +5,7 @@ import { getLeads, updateLead, deleteAllMessages } from '@/services/supabaseServ
 import { getCurrentUser } from '@/services/authService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
+import { authFetch } from '@/lib/apiClient';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 const EMAIL_TEMPLATES = [
@@ -550,12 +551,13 @@ function MessagesContent() {
     if (!textToCheck.trim()) return;
     setSpellLoading(true);
     try {
-      const res = await fetch('/api/spell-check', {
+      const res = await authFetch('/api/spell-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: textToCheck })
       });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Spell check failed');
       setSpellResults(data.misspellings || []);
     } catch (error) {
       console.error('Spell check error:', error);

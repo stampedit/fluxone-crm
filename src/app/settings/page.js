@@ -4,6 +4,10 @@ import { useState, useEffect } from 'react';
 import { deleteAllLeads, deleteAllClients, deleteAllMessages, clearAllLocalData } from '@/services/supabaseService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
+import { authFetch } from '@/lib/apiClient';
+import { getCurrentUserSync } from '@/services/authService';
+import { scanBrowserData, importBrowserData } from '@/services/browserDataImport';
+import TeamReview from '@/components/TeamReview';
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState('profile');
@@ -26,12 +30,34 @@ export default function SettingsPage() {
     darkMode: false
   });
 
-  const [integrations, setIntegrations] = useState({
-    googlePlacesKey: process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY || '',
-    hunterApiKey: process.env.NEXT_PUBLIC_HUNTER_API_KEY || '',
-    supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-    supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-  });
+  const [integrationStatus, setIntegrationStatus] = useState(null);
+  const [browserData, setBrowserData] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState(null);
+  const isAdmin = getCurrentUserSync()?.role === 'admin';
+
+  const loadIntegrationStatus = async () => {
+    try {
+      const res = await authFetch('/api/integrations/status');
+      const body = await res.json();
+      setIntegrationStatus(res.ok ? body : { error: body.error || 'Could not load integration status.' });
+    } catch (error) {
+      setIntegrationStatus({ error: error.message });
+    }
+  };
+
+  const handleImportBrowserData = async () => {
+    setImporting(true);
+    setImportResult(null);
+    try {
+      setImportResult(await importBrowserData());
+    } catch (error) {
+      setImportResult({ failures: [error.message] });
+    } finally {
+      setBrowserData(scanBrowserData());
+      setImporting(false);
+    }
+  };
 
   const handleSave = async (section) => {
     setLoading(true);
@@ -42,8 +68,6 @@ export default function SettingsPage() {
         localStorage.setItem('fluxone_business_profile', JSON.stringify(formData));
       } else if (section === 'general') {
         localStorage.setItem('fluxone_general_settings', JSON.stringify(generalSettings));
-      } else if (section === 'integrations') {
-        localStorage.setItem('fluxone_integrations', JSON.stringify(integrations));
       }
       alert(`${section.charAt(0).toUpperCase() + section.slice(1)} settings saved successfully!`);
     } catch (error) {
@@ -60,8 +84,9 @@ export default function SettingsPage() {
     if (savedProfile) setFormData(savedProfile);
     const savedGeneral = JSON.parse(localStorage.getItem('fluxone_general_settings') || 'null');
     if (savedGeneral) setGeneralSettings(savedGeneral);
-    const savedIntegrations = JSON.parse(localStorage.getItem('fluxone_integrations') || 'null');
-    if (savedIntegrations) setIntegrations(savedIntegrations);
+    localStorage.removeItem('fluxone_integrations');
+    setBrowserData(scanBrowserData());
+    if (isAdmin) loadIntegrationStatus();
   }, []);
 
   const handleDeleteAllLeads = async () => {
@@ -98,6 +123,10 @@ export default function SettingsPage() {
   };
 
   const handleClearAllLocal = () => {
+    if (scanBrowserData().total > 0) {
+      alert('This browser still has records that are not in the database. Import them from Settings → Data first.');
+      return;
+    }
     if (!confirm('Clear all locally stored test data and reload the page?')) return;
     clearAllLocalData();
     alert('Local data cleared. The page will now reload.');
@@ -122,6 +151,8 @@ export default function SettingsPage() {
                 {[
                   { id: 'profile', label: 'Business Profile' },
                   { id: 'integrations', label: 'Integrations' },
+                  { id: 'team', label: 'Team' },
+                  { id: 'data', label: 'Data' },
                   { id: 'general', label: 'General' }
                 ].map(tab => (
                   <button
@@ -255,85 +286,98 @@ export default function SettingsPage() {
                     </h2>
                   </div>
                   <div className="card-body">
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                      <div style={{ padding: '16px', borderRadius: '10px', background: 'var(--bg-secondary)', borderLeft: '4px solid var(--info)' }}>
-                        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: 0 }}>
-                          These keys power the lead finder, email enrichment, and data storage. Keys are stored locally in your browser and are not sent anywhere except the respective APIs.
-                        </p>
-                      </div>
-
+                    <div style={{ padding: '16px', borderRadius: '10px', background: 'var(--bg-secondary)', borderLeft: '4px solid var(--info)', marginBottom: '16px' }}>
+                      <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: 0 }}>
+                        API keys are stored only as server environment variables (GOOGLE_PLACES_API_KEY, HUNTER_API_KEY) and are never sent to the browser.
+                      </p>
+                    </div>
+                    {!isAdmin ? (
+                      <p style={{ color: 'var(--text-muted)' }}>Only workspace admins can view integration status.</p>
+                    ) : integrationStatus?.error ? (
+                      <p style={{ color: 'var(--danger, #DC2626)' }}>{integrationStatus.error}</p>
+                    ) : !integrationStatus ? (
+                      <p style={{ color: 'var(--text-muted)' }}>Checking…</p>
+                    ) : (
                       <div>
-                        <h3 style={{ fontSize: '16px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '12px' }}>
-                          Google Places API
-                        </h3>
-                        <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                          Used for business search and lead discovery. Get a key at <a href="https://console.cloud.google.com/google/maps-apis" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--info)' }}>Google Cloud Console</a>.
-                        </p>
-                        <input
-                          type="password"
-                          value={integrations.googlePlacesKey}
-                          onChange={(e) => setIntegrations({...integrations, googlePlacesKey: e.target.value})}
-                          className="input"
-                          placeholder="AIza..."
-                        />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', padding: '12px 0', borderBottom: '1px solid var(--border)' }}>
+                        <div>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Google Places</div>
+                          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Business search and lead discovery</div>
+                        </div>
+                        <span className="badge" style={{ background: integrationStatus?.googlePlaces ? '#f0fdf4' : '#f3f4f6', color: integrationStatus?.googlePlaces ? '#15803d' : '#71717A', padding: '4px 10px', borderRadius: '999px', fontSize: '12px', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          {integrationStatus?.googlePlaces ? 'Configured' : 'Not configured'}
+                        </span>
                       </div>
-
-                      <div>
-                        <h3 style={{ fontSize: '16px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '12px' }}>
-                          Hunter.io API
-                        </h3>
-                        <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                          Used for finding email addresses for leads. Get a key at <a href="https://hunter.io/api-keys" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--info)' }}>Hunter.io</a>.
-                        </p>
-                        <input
-                          type="password"
-                          value={integrations.hunterApiKey}
-                          onChange={(e) => setIntegrations({...integrations, hunterApiKey: e.target.value})}
-                          className="input"
-                          placeholder="Enter Hunter.io API key"
-                        />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', padding: '12px 0', borderBottom: '1px solid var(--border)' }}>
+                        <div>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Hunter.io</div>
+                          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Public business email lookup</div>
+                        </div>
+                        <span className="badge" style={{ background: integrationStatus?.hunter ? '#f0fdf4' : '#f3f4f6', color: integrationStatus?.hunter ? '#15803d' : '#71717A', padding: '4px 10px', borderRadius: '999px', fontSize: '12px', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          {integrationStatus?.hunter ? 'Configured' : 'Not configured'}
+                        </span>
                       </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
-                      <div>
-                        <h3 style={{ fontSize: '16px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '12px' }}>
-                          Supabase
-                        </h3>
-                        <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '12px' }}>
-                          Used for cloud data storage and authentication. Get credentials at <a href="https://supabase.com/dashboard" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--info)' }}>Supabase Dashboard</a>.
-                        </p>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                          <input
-                            type="text"
-                            value={integrations.supabaseUrl}
-                            onChange={(e) => setIntegrations({...integrations, supabaseUrl: e.target.value})}
-                            className="input"
-                            placeholder="https://your-project.supabase.co"
-                          />
-                          <input
-                            type="password"
-                            value={integrations.supabaseKey}
-                            onChange={(e) => setIntegrations({...integrations, supabaseKey: e.target.value})}
-                            className="input"
-                            placeholder="Supabase anon key"
-                          />
+              {activeTab === 'team' && (
+                <div>
+                  <div className="card-header">
+                    <h2 style={{ fontSize: '18px', fontWeight: '600', color: 'var(--text-primary)' }}>
+                      Team access
+                    </h2>
+                  </div>
+                  <div className="card-body">
+                    {isAdmin ? <TeamReview /> : (
+                      <p style={{ color: 'var(--text-muted)' }}>Only workspace admins can manage team access.</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'data' && (
+                <div>
+                  <div className="card-header">
+                    <h2 style={{ fontSize: '18px', fontWeight: '600', color: 'var(--text-primary)' }}>
+                      Browser-only data
+                    </h2>
+                  </div>
+                  <div className="card-body">
+                    <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                      Older versions of FluxOne sometimes saved records only in this browser when the database was unreachable. FluxOne now saves everything to the database. Import anything found here so it isn&apos;t lost — duplicates are skipped and the browser copy is archived, not deleted.
+                    </p>
+                    {browserData && browserData.total > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        <ul style={{ margin: 0, paddingLeft: '20px', color: 'var(--text-primary)', fontSize: '14px' }}>
+                          {browserData.leads > 0 && <li>{browserData.leads} lead(s)</li>}
+                          {browserData.clients > 0 && <li>{browserData.clients} client(s)</li>}
+                          {browserData.groups > 0 && <li>{browserData.groups} lead group(s)</li>}
+                          {browserData.leadUpdates > 0 && <li>Pipeline changes (status, follow-ups, notes, tags) for {browserData.leadUpdates} lead(s)</li>}
+                        </ul>
+                        <div>
+                          <button onClick={handleImportBrowserData} disabled={importing} className="btn btn-primary">
+                            {importing ? 'Importing…' : 'Import to database'}
+                          </button>
                         </div>
                       </div>
-                      
-                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                        <button
-                          onClick={() => handleSave('integrations')}
-                          disabled={loading}
-                          className="btn btn-primary"
-                        >
-                          {loading ? (
-                            <span style={{ display: 'flex', alignItems: 'center' }}>
-                              <div className="loading" style={{ marginRight: '8px' }}></div>
-                              Saving...
-                            </span>
-                          ) : 'Save Integrations'}
-                        </button>
+                    ) : (
+                      <p style={{ fontSize: '14px', color: 'var(--text-muted)' }}>No browser-only records found on this device.</p>
+                    )}
+                    {importResult && (
+                      <div style={{ marginTop: '16px', fontSize: '14px', color: 'var(--text-secondary)' }}>
+                        <p style={{ margin: '0 0 4px' }}>
+                          Imported {importResult.leadsImported || 0} lead(s), {importResult.clientsImported || 0} client(s), {importResult.groupsImported || 0} group(s); updated {importResult.leadsUpdated || 0} lead(s); skipped {(importResult.leadsSkipped || 0) + (importResult.clientsSkipped || 0)} duplicate(s).
+                        </p>
+                        {importResult.failures?.length > 0 && (
+                          <ul style={{ margin: 0, paddingLeft: '20px', color: 'var(--danger, #DC2626)' }}>
+                            {importResult.failures.map((f, i) => <li key={i}>{f}</li>)}
+                          </ul>
+                        )}
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               )}

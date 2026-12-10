@@ -14,8 +14,8 @@ export default function Navigation() {
     setUser(currentUser);
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('currentUser');
+  const handleLogout = async () => {
+    await logout();
     localStorage.removeItem('authToken');
     sessionStorage.clear();
     window.location.href = '/login';
