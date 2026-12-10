@@ -39,6 +39,10 @@ const loadSessionUser = async (authUser) => {
     )
   }
   if (!memberships || memberships.length === 0) {
+    const { data: pending } = await supabase.rpc('pending_memberships')
+    if (pending?.length) {
+      throw new AuthError(`Your access to ${pending[0].account_name} is waiting for the workspace owner to approve it.`, 'pending_approval')
+    }
     throw new AuthError('This login is not linked to a FluxOne workspace. Ask your workspace admin to add you.', 'no_workspace')
   }
 

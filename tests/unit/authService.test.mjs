@@ -62,6 +62,18 @@ describe('login', () => {
   });
 });
 
+describe('pending approval', () => {
+  it('explains that access is waiting for the owner', async () => {
+    auth.signInWithPassword.mockResolvedValue({ data: { user: authUser }, error: null });
+    rpc.mockImplementation(async (fn) => fn === 'pending_memberships'
+      ? { data: [{ account_id: accountId, account_name: 'Acme' }], error: null }
+      : { data: [], error: null });
+    await expect(login('owner@example.test', 'pw')).rejects.toMatchObject({ code: 'pending_approval' });
+    expect(auth.signOut).toHaveBeenCalled();
+    expect(getCurrentUserSync()).toBeNull();
+  });
+});
+
 describe('cached identity', () => {
   it('ignores legacy offline users and recomputes permissions from role', () => {
     store.set('currentUser', JSON.stringify({ id: 'offline-user-1', offline: true, role: 'admin', account_id: accountId }));

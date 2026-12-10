@@ -12,23 +12,8 @@ create table if not exists public.account_members (
 );
 create index if not exists account_members_user_id_idx on public.account_members(user_id);
 
--- Backfill from the legacy users table. Match on id first (FIX_USER_ID.sql aligned
--- users.id with auth.users.id), then on a confirmed auth email.
-insert into public.account_members (account_id, user_id, role)
-select u.account_id, a.id,
-       case when u.role in ('admin', 'operator', 'employee') then u.role else 'employee' end
-from public.users u
-join auth.users a on a.id = u.id
-where u.account_id is not null
-on conflict do nothing;
-
-insert into public.account_members (account_id, user_id, role)
-select u.account_id, a.id,
-       case when u.role in ('admin', 'operator', 'employee') then u.role else 'employee' end
-from public.users u
-join auth.users a on lower(a.email) = lower(u.email) and a.email_confirmed_at is not null
-where u.account_id is not null
-on conflict do nothing;
+-- Legacy users rows are NOT trusted here (they were writable while RLS was off).
+-- They are imported as pending memberships by 20261210020000_membership_verification.sql.
 
 -- 2. Membership helpers ------------------------------------------------------
 create or replace function public.is_account_member(p_account_id uuid, p_roles text[] default null)

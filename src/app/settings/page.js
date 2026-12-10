@@ -7,6 +7,7 @@ import AuthGuard from '@/components/AuthGuard';
 import { authFetch } from '@/lib/apiClient';
 import { getCurrentUserSync } from '@/services/authService';
 import { scanBrowserData, importBrowserData } from '@/services/browserDataImport';
+import TeamReview from '@/components/TeamReview';
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState('profile');
@@ -150,6 +151,7 @@ export default function SettingsPage() {
                 {[
                   { id: 'profile', label: 'Business Profile' },
                   { id: 'integrations', label: 'Integrations' },
+                  { id: 'team', label: 'Team' },
                   { id: 'data', label: 'Data' },
                   { id: 'general', label: 'General' }
                 ].map(tab => (
@@ -316,6 +318,21 @@ export default function SettingsPage() {
                         </span>
                       </div>
                       </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'team' && (
+                <div>
+                  <div className="card-header">
+                    <h2 style={{ fontSize: '18px', fontWeight: '600', color: 'var(--text-primary)' }}>
+                      Team access
+                    </h2>
+                  </div>
+                  <div className="card-body">
+                    {isAdmin ? <TeamReview /> : (
+                      <p style={{ color: 'var(--text-muted)' }}>Only workspace admins can manage team access.</p>
                     )}
                   </div>
                 </div>

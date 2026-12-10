@@ -63,7 +63,7 @@ export default function AuthGuard({ children }) {
               <h2 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px', color: '#18181B' }}>Can&apos;t open FluxOne</h2>
               <p style={{ color: '#71717A', marginBottom: '16px' }}>{state.message}</p>
               <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-                {state.code !== 'no_workspace' && (
+                {!['no_workspace', 'pending_approval'].includes(state.code) && (
                   <button className="btn btn-primary" onClick={retry}>Try again</button>
                 )}
                 <button className="btn btn-secondary" onClick={() => router.replace('/login')}>Go to sign in</button>

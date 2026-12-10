@@ -19,6 +19,7 @@
 ## What changed
 
 - **Auth**: Supabase Auth only. No offline mode, no built-in users. Role and account come from `account_members` via the `current_memberships()` RPC. Logins without a workspace are signed out. Unknown roles get no permissions. `AuthGuard` re-verifies the session with Supabase on every protected page.
+- **Membership verification** (`20261210020000_membership_verification.sql`): memberships imported from the legacy `users` table start as **pending** and grant nothing (no data, no APIs) until approved. Each is tagged with review flags (`admin_role_claimed`, `matched_by_email_only`, `email_unconfirmed`, `unknown_role`, `multiple_accounts`). Only `active` memberships count in `is_account_member()` / `current_memberships()`. A trigger refuses to reject, demote or remove an account's last active admin.
 - **Database** (`supabase/migrations/`):
   - `20261210000000_baseline_legacy_schema.sql` — the existing tables, idempotent (`create table if not exists`), no RLS disabling, no demo rows.
   - `20261210010000_v2_security_foundation.sql` — additive only: `account_members` (backfilled from `users`), `lead_groups`, new lead columns (`group_id`, `follow_up_date`, `schedule_notes`, `note_entries`), RLS on every business table with account- and role-scoped policies, anon access revoked, `users.password` no longer readable by clients.
@@ -36,8 +37,11 @@
 2. **Check production RLS**: Supabase → Table Editor. If tables say "RLS disabled", the data has been publicly readable with the anon key.
 3. **Rotate the Google Places and Hunter keys** (they were public) and set them in Vercel as `GOOGLE_PLACES_API_KEY` and `HUNTER_API_KEY` (no `NEXT_PUBLIC_`). Remove `NEXT_PUBLIC_GOOGLE_PLACES_API_KEY` / `NEXT_PUBLIC_HUNTER_API_KEY`.
 4. **Back up production**, then apply the two migrations (`supabase db push` or SQL editor, in order). Both are additive and idempotent.
-5. **Verify memberships**: `select * from public.account_members;` — every person who should sign in needs a row with role `admin`, `operator` or `employee`. Add missing ones:
-   `insert into public.account_members (account_id, user_id, role) values ('<account uuid>', '<auth user uuid>', 'admin');`
+5. **Review memberships** (Supabase → SQL Editor, which runs as the database owner):
+   - `select * from public.membership_review_report();` lists every membership with its status, source and flags. Everything from the old users table is `pending`.
+   - Confirm yourself as owner (this is the lock-out-proof path, it only needs database access):
+     `select public.confirm_account_owner('<account uuid>', 'james@minorcleaning.com');`
+   - Then sign in and approve or reject the rest in **Settings → Team**. Approve only people you recognise; anything flagged `admin_role_claimed` deserves a second look.
 6. Deploy, sign in, and use **Settings → Data** on each browser that was used before to import browser-only records.
 
 ## Local development and tests
@@ -50,6 +54,12 @@ npm test                # unit + integration (RLS, API auth, SSRF, login)
 ```
 
 `tests/setup.mjs` forces the local Supabase URL and refuses any non-local host, so tests can never touch production.
+
+## Automated review findings left open
+
+- **Untrusted legacy profiles becoming workspace grants** — genuine. While RLS was disabled, anyone with the public anon key could insert or edit `users` rows, including `role = 'admin'` for an `account_id`. The original backfill copied those rows into `account_members` as active access. Fixed by the membership verification migration above: nothing from `users` is trusted, and access requires owner confirmation.
+- **Concurrent note/tag edits can overwrite each other** — real but low impact (two people editing the same lead's notes within seconds). Not a regression: notes were previously per-browser and never shared. To be replaced by an append-only activity table in a later phase.
+- **Employees don't see meetings on Schedule** — intended: meetings are sales data and employees have no access to leads.
 
 ## Known gaps (next phases)
 
