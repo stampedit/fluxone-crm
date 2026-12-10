@@ -1,380 +1,218 @@
-// Real Supabase Authentication Service
-// Replace your existing authService.js with this file
-
+// Authentication service for FluxOne.
+// Identity comes from Supabase Auth; account and role come from the database
+// (account_members via current_memberships()). The localStorage copy is a UI
+// cache only — RLS and server-side checks are what actually enforce access.
 import { supabase } from '@/lib/supabase'
+import { ROLES, PERMISSIONS, permissionsForRole } from '@/lib/permissions'
 
-// User roles and permissions
-export const ROLES = {
-  ADMIN: 'admin',
-  OPERATOR: 'operator', 
-  EMPLOYEE: 'employee'
-};
+export { ROLES, PERMISSIONS }
 
-export const PERMISSIONS = {
-  // Admin permissions (full access)
-  ADMIN: [
-    'dashboard.view',
-    'leads.view', 'leads.create', 'leads.update', 'leads.delete',
-    'clients.view', 'clients.create', 'clients.update', 'clients.delete',
-    'employees.view', 'employees.create', 'employees.update', 'employees.delete', 'employees.payroll',
-    'schedule.view', 'schedule.create', 'schedule.update', 'schedule.delete',
-    'invoices.view', 'invoices.create', 'invoices.update', 'invoices.delete',
-    'emails.view', 'emails.create', 'emails.send',
-    'settings.view', 'settings.update',
-    'reports.view', 'reports.export',
-    'system.admin'
-  ],
-  
-  // Operator permissions (limited admin access)
-  OPERATOR: [
-    'dashboard.view',
-    'leads.view', 'leads.create', 'leads.update',
-    'clients.view', 'clients.create', 'clients.update',
-    'employees.view', 'employees.update',
-    'schedule.view', 'schedule.create', 'schedule.update',
-    'invoices.view', 'invoices.create', 'invoices.update',
-    'emails.view', 'emails.send',
-    'reports.view'
-  ],
-  
-  // Employee permissions (basic access)
-  EMPLOYEE: [
-    'dashboard.view',
-    'schedule.view', 'schedule.update',
-    'profile.view', 'profile.update',
-    'time.clock_in', 'time.clock_out', 'time.view_hours'
-  ]
-};
+const CACHE_KEY = 'currentUser'
 
-// Login with email and password
-export const login = async (email, password) => {
-  try {
-    console.log('=== SUPABASE LOGIN ===');
-    console.log('Email:', email);
-    
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    })
-    
-    if (error) {
-      console.warn('Supabase login error:', error.message);
-      throw new Error(error.message);
-    }
-    
-    console.log('Login successful:', data.user?.email);
-    
-    // Create user object directly from Supabase Auth data
-    const user = {
-      id: data.user.id,
-      email: data.user.email,
-      name: data.user.user_metadata?.name || data.user.email.split('@')[0],
-      role: ROLES.ADMIN,
-      permissions: PERMISSIONS.ADMIN,
-      account_id: '550e8400-e29b-41d4-a716-446655440000',
-      account: {
-        id: '550e8400-e29b-41d4-a716-446655440000',
-        name: 'FluxOne Business'
-      },
-      created_at: data.user.created_at,
-      last_login: new Date().toISOString()
-    };
-    
-    // Store in localStorage for compatibility
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('currentUser', JSON.stringify(user));
-    }
-    
-    console.log('User object created:', user);
-    return user;
-  } catch (error) {
-    console.warn('Supabase login failed, switching to offline mode:', error.message);
-    
-    // Offline fallback when Supabase is unreachable
-    if (typeof window !== 'undefined') {
-      const offlineUser = {
-        id: 'offline-user-' + Date.now(),
-        email,
-        name: email.split('@')[0] || 'Offline User',
-        role: ROLES.ADMIN,
-        permissions: PERMISSIONS.ADMIN,
-        account_id: '550e8400-e29b-41d4-a716-446655440000',
-        account: {
-          id: '550e8400-e29b-41d4-a716-446655440000',
-          name: 'FluxOne Business'
-        },
-        offline: true,
-        last_login: new Date().toISOString()
-      };
-      localStorage.setItem('currentUser', JSON.stringify(offlineUser));
-      return offlineUser;
-    }
-    
-    throw error;
+export class AuthError extends Error {
+  constructor(message, code) {
+    super(message)
+    this.name = 'AuthError'
+    this.code = code
   }
-};
+}
 
-// Logout user
+const writeCache = (user) => {
+  if (typeof window === 'undefined') return
+  if (user) localStorage.setItem(CACHE_KEY, JSON.stringify(user))
+  else localStorage.removeItem(CACHE_KEY)
+}
+
+const isNetworkError = (error) =>
+  error?.name === 'AuthRetryableFetchError' ||
+  /failed to fetch|networkerror|network request failed|fetch failed/i.test(error?.message || '')
+
+// Build the session user from a verified auth user + trusted membership rows.
+const loadSessionUser = async (authUser) => {
+  const { data: memberships, error } = await supabase.rpc('current_memberships')
+  if (error) {
+    throw new AuthError(
+      isNetworkError(error)
+        ? 'Could not reach FluxOne to load your workspace. Check your connection and try again.'
+        : 'Could not load your workspace access. Try again.',
+      'membership_unavailable'
+    )
+  }
+  if (!memberships || memberships.length === 0) {
+    throw new AuthError('This login is not linked to a FluxOne workspace. Ask your workspace admin to add you.', 'no_workspace')
+  }
+
+  const cached = getCurrentUserSync()
+  const membership = memberships.find((m) => m.account_id === cached?.account_id) || memberships[0]
+  const previousProfile = cached?.id === authUser.id ? cached : {}
+
+  return {
+    id: authUser.id,
+    email: authUser.email,
+    name: authUser.user_metadata?.name || authUser.email?.split('@')[0] || 'User',
+    role: membership.role,
+    permissions: permissionsForRole(membership.role),
+    account_id: membership.account_id,
+    account: { id: membership.account_id, name: membership.account_name },
+    accounts: memberships.map((m) => ({ id: m.account_id, name: m.account_name, role: m.role })),
+    onboardingComplete: previousProfile.onboardingComplete,
+    created_at: authUser.created_at,
+    last_login: new Date().toISOString(),
+  }
+}
+
+// Login with email and password. Never grants access without a valid Supabase session.
+export const login = async (email, password) => {
+  writeCache(null)
+  let data
+  try {
+    const result = await supabase.auth.signInWithPassword({ email, password })
+    if (result.error) {
+      throw new AuthError(
+        isNetworkError(result.error)
+          ? 'Could not reach the sign-in service. Check your connection and try again.'
+          : result.error.message || 'Sign-in failed.',
+        isNetworkError(result.error) ? 'auth_unavailable' : 'invalid_credentials'
+      )
+    }
+    data = result.data
+  } catch (error) {
+    if (error instanceof AuthError) throw error
+    throw new AuthError('Could not reach the sign-in service. Check your connection and try again.', 'auth_unavailable')
+  }
+
+  try {
+    const user = await loadSessionUser(data.user)
+    writeCache(user)
+    return user
+  } catch (error) {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+    writeCache(null)
+    throw error
+  }
+}
+
+// Re-validates the session with Supabase and refreshes the cached membership.
+// Returns { status: 'ok', user } | { status: 'signed_out' } | { status: 'error', message }.
+export const verifySession = async () => {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession()
+    if (!sessionData?.session) {
+      writeCache(null)
+      return { status: 'signed_out' }
+    }
+    const { data, error } = await supabase.auth.getUser()
+    if (error || !data?.user) {
+      if (error && isNetworkError(error)) {
+        return { status: 'error', message: 'Could not reach FluxOne to verify your session.' }
+      }
+      writeCache(null)
+      return { status: 'signed_out' }
+    }
+    const user = await loadSessionUser(data.user)
+    writeCache(user)
+    return { status: 'ok', user }
+  } catch (error) {
+    if (error instanceof AuthError && error.code === 'no_workspace') {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+      writeCache(null)
+      return { status: 'error', code: error.code, message: error.message }
+    }
+    return { status: 'error', message: error?.message || 'Could not verify your session.' }
+  }
+}
+
+// Logout user. The local cache is always cleared, even if the network call fails.
 export const logout = async () => {
   try {
-    console.log('=== SUPABASE LOGOUT ===');
-    
-    const { error } = await supabase.auth.signOut();
-    
-    if (error) {
-      console.warn('Supabase logout error:', error.message);
-      throw new Error(error.message);
-    }
-    
-    // Clear localStorage
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('currentUser');
-    }
-    
-    console.log('Logout successful');
-    return true;
-  } catch (error) {
-    console.warn('Logout failed (Supabase offline):', error.message);
-    return false;
+    const { error } = await supabase.auth.signOut()
+    if (error) await supabase.auth.signOut({ scope: 'local' })
+  } catch {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+  } finally {
+    writeCache(null)
   }
+  return true
 }
 
-// Get current user (sync from localStorage, no Supabase calls to avoid offline errors)
-export const getCurrentUser = () => {
-  return getCurrentUserSync();
-};
+export const getCurrentUser = () => getCurrentUserSync()
+export const getCurrentUserAsync = async () => getCurrentUserSync()
 
-// Async version kept for compatibility but returns sync result
-export const getCurrentUserAsync = async () => {
-  return getCurrentUserSync();
-};
-
-// Helper function to get permissions by role
-const getPermissionsByRole = (role) => {
-  switch (role) {
-    case ROLES.ADMIN:
-      return PERMISSIONS.ADMIN;
-    case ROLES.OPERATOR:
-      return PERMISSIONS.OPERATOR;
-    case ROLES.EMPLOYEE:
-      return PERMISSIONS.EMPLOYEE;
-    default:
-      return PERMISSIONS.ADMIN; // Default to admin for safety
-  }
-}
-
-// Register new user
+// Register new user (creates a Supabase Auth user only; workspace access is granted by an admin).
 export const register = async (email, password, userData = {}) => {
-  try {
-    console.log('=== SUPABASE REGISTER ===');
-    console.log('Email:', email);
-    
-    // Create auth user
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: userData
-      }
-    })
-    
-    if (error) {
-      console.warn('Supabase registration error:', error.message);
-      throw new Error(error.message);
-    }
-    
-    console.log('Registration successful:', data.user?.email);
-    return data.user;
-  } catch (error) {
-    console.error('Registration failed:', error);
-    throw error;
-  }
+  const { data, error } = await supabase.auth.signUp({ email, password, options: { data: userData } })
+  if (error) throw new Error(error.message)
+  return data.user
 }
 
-// Reset password
 export const resetPassword = async (email) => {
-  try {
-    console.log('=== SUPABASE RESET PASSWORD ===');
-    console.log('Email:', email);
-    
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${typeof window !== 'undefined' ? window.location.origin : ''}/reset-password`,
-    })
-    
-    if (error) {
-      console.warn('Supabase reset password error:', error.message);
-      throw new Error(error.message);
-    }
-    
-    console.log('Password reset email sent');
-    return true;
-  } catch (error) {
-    console.warn('Reset password failed (Supabase offline):', error.message);
-    return false;
-  }
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${typeof window !== 'undefined' ? window.location.origin : ''}/reset-password`,
+  })
+  if (error) throw new Error(error.message)
+  return true
 }
 
-// Update password
 export const updatePassword = async (newPassword) => {
-  try {
-    console.log('=== SUPABASE UPDATE PASSWORD ===');
-    
-    const { error } = await supabase.auth.updateUser({
-      password: newPassword
-    })
-    
-    if (error) {
-      console.warn('Supabase update password error:', error.message);
-      throw new Error(error.message);
-    }
-    
-    console.log('Password updated successfully');
-    return true;
-  } catch (error) {
-    console.warn('Update password failed (Supabase offline):', error.message);
-    return false;
-  }
+  const { error } = await supabase.auth.updateUser({ password: newPassword })
+  if (error) throw new Error(error.message)
+  return true
 }
 
-// Listen to auth state changes
-export const onAuthStateChange = (callback) => {
-  return supabase.auth.onAuthStateChange(callback)
-}
+export const onAuthStateChange = (callback) => supabase.auth.onAuthStateChange(callback)
 
-// Check if user is authenticated
-export const isAuthenticated = () => {
-  return !!getCurrentUserSync();
-}
+// UI helpers (read the cache written after server verification).
+export const isAuthenticated = () => !!getCurrentUserSync()
 
-// Get user permissions (for role-based access)
-export const getUserPermissions = () => {
-  const user = getCurrentUserSync();
-  if (!user) return [];
-  
-  return user.permissions || [];
-}
+export const getUserPermissions = () => getCurrentUserSync()?.permissions || []
 
-// Legacy compatibility functions
-export const hasPermission = (permission) => {
-  const user = getCurrentUserSync();
-  if (!user) return false;
-  
-  return user.permissions && user.permissions.includes(permission);
+export const hasPermission = (permission) => getUserPermissions().includes(permission)
+export const hasPermissionSync = hasPermission
+
+const PAGE_PERMISSIONS = {
+  '/dashboard': 'dashboard.view',
+  '/employees': 'employees.view',
+  '/clients': 'clients.view',
+  '/invoices': 'invoices.view',
+  '/leads': 'leads.view',
+  '/schedule': 'schedule.view',
 }
 
 export const canAccessPage = (page) => {
-  const user = getCurrentUserSync();
-  if (!user) return false;
-  
-  const pagePermissions = {
-    '/dashboard': 'dashboard.view',
-    '/employees': 'employees.view',
-    '/clients': 'clients.view',
-    '/invoices': 'invoices.view',
-    '/leads': 'leads.view',
-    '/schedule': 'schedule.view',
-  };
-  
-  const requiredPermission = pagePermissions[page];
-  return requiredPermission ? user.permissions.includes(requiredPermission) : true;
+  const user = getCurrentUserSync()
+  if (!user) return false
+  const required = PAGE_PERMISSIONS[page]
+  return required ? (user.permissions || []).includes(required) : true
 }
+export const canAccessPageSync = canAccessPage
 
-export const getUserRole = () => {
-  const user = getCurrentUserSync();
-  return user ? user.role : null;
-}
+export const getUserRole = () => getCurrentUserSync()?.role || null
+export const hasRole = (role) => getUserRole() === role
+export const hasRoleSync = hasRole
 
-// Check if user has a specific role
-export const hasRole = (role) => {
-  const user = getCurrentUserSync();
-  if (!user) return false;
-  
-  return user.role === role;
-}
-
-// Sync version of hasRole for immediate access
-export const hasRoleSync = (role) => {
-  const user = getCurrentUserSync();
-  if (!user) return false;
-  
-  return user.role === role;
-}
-
-// Sync function versions for immediate access (used by components)
 export const getCurrentUserSync = () => {
   try {
-    if (typeof window !== 'undefined') {
-      const storedUser = localStorage.getItem('currentUser');
-      return storedUser ? JSON.parse(storedUser) : null;
-    }
-    return null;
-  } catch (error) {
-    console.error('Error getting current user sync:', error);
-    return null;
+    if (typeof window === 'undefined') return null
+    const stored = localStorage.getItem(CACHE_KEY)
+    const user = stored ? JSON.parse(stored) : null
+    if (!user?.id || !user?.account_id || user.offline) return null
+    return { ...user, permissions: permissionsForRole(user.role) }
+  } catch {
+    return null
   }
 }
 
-export const hasPermissionSync = (permission) => {
-  const user = getCurrentUserSync();
-  if (!user) return false;
-  
-  return user.permissions && user.permissions.includes(permission);
-}
-
-export const canAccessPageSync = (page) => {
-  const user = getCurrentUserSync();
-  if (!user) return false;
-  
-  const pagePermissions = {
-    '/dashboard': 'dashboard.view',
-    '/employees': 'employees.view',
-    '/clients': 'clients.view',
-    '/invoices': 'invoices.view',
-    '/leads': 'leads.view',
-    '/schedule': 'schedule.view',
-  };
-  
-  const requiredPermission = pagePermissions[page];
-  return requiredPermission ? user.permissions.includes(requiredPermission) : true;
-}
-
-// Create an employee account (legacy employee registration flow)
+// Employee self-registration: creates the auth user only. An admin must add the
+// user to the workspace before they can see any data.
 export const createEmployeeAccount = async (employeeData) => {
-  try {
-    console.log('=== CREATING EMPLOYEE ACCOUNT ===');
-    const { data, error } = await supabase.auth.signUp({
-      email: employeeData.email,
-      password: employeeData.password
-    });
-    if (error) throw error;
-    console.log('Employee account created:', data.user?.email);
-    return data.user;
-  } catch (error) {
-    console.warn('Supabase signup failed, creating offline employee account:', error.message);
-    
-    // Offline fallback
-    if (typeof window !== 'undefined') {
-      const offlineUser = {
-        id: 'offline-emp-' + Date.now(),
-        email: employeeData.email,
-        name: employeeData.name || employeeData.email.split('@')[0] || 'Employee',
-        role: ROLES.EMPLOYEE,
-        permissions: PERMISSIONS.EMPLOYEE,
-        account_id: '550e8400-e29b-41d4-a716-446655440000',
-        account: {
-          id: '550e8400-e29b-41d4-a716-446655440000',
-          name: 'FluxOne Business'
-        },
-        offline: true,
-        invite_code: employeeData.inviteCode,
-        created_at: new Date().toISOString()
-      };
-      localStorage.setItem('currentUser', JSON.stringify(offlineUser));
-      return offlineUser;
-    }
-    throw error;
-  }
-};
+  const { data, error } = await supabase.auth.signUp({
+    email: employeeData.email,
+    password: employeeData.password,
+    options: { data: { name: employeeData.name } },
+  })
+  if (error) throw new Error(error.message)
+  return data.user
+}
 
 // Onboarding helpers (legacy compatibility stubs)
 export const getOnboardingProgress = () => {
@@ -408,6 +246,7 @@ export default {
   logout,
   getCurrentUser,
   getCurrentUserSync,
+  verifySession,
   register,
   resetPassword,
   updatePassword,

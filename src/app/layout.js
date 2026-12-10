@@ -1,6 +1,7 @@
 import { Inter } from 'next/font/google'
 import './globals.css'
 import DeviceProvider from '@/components/DeviceProvider'
+import DataErrorBanner from '@/components/DataErrorBanner'
 
 const inter = Inter({ subsets: ['latin'] })
 
@@ -19,6 +20,7 @@ export default function RootLayout({ children }) {
           }}
         />
         <DeviceProvider>{children}</DeviceProvider>
+        <DataErrorBanner />
       </body>
     </html>
   )

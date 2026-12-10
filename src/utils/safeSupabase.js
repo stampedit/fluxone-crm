@@ -68,7 +68,7 @@ export const getCurrentUserSafe = () => {
   try {
     const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
     
-    if (!currentUser || !currentUser.id) {
+    if (!currentUser || !currentUser.id || currentUser.offline || !isValidUUID(currentUser.id)) {
       console.warn('No current user found in localStorage');
       return null;
     }
@@ -97,8 +97,6 @@ export const checkEnvironment = () => {
   const checks = {
     supabaseUrl: !!process.env.NEXT_PUBLIC_SUPABASE_URL,
     supabaseAnonKey: !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-    googleApiKey: !!process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY,
-    hunterApiKey: !!process.env.NEXT_PUBLIC_HUNTER_API_KEY,
     browser: typeof window !== 'undefined',
     localStorage: typeof window !== 'undefined' && !!window.localStorage
   };

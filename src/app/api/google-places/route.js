@@ -1,41 +1,39 @@
 import { NextResponse } from 'next/server';
+import { requireMember } from '@/lib/server/auth';
 
 export async function GET(request) {
+  const auth = await requireMember(request, { roles: ['admin', 'operator'] });
+  if (auth.response) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const query = searchParams.get('query');
     
-    if (!query) {
+    if (!query || query.length > 300) {
       return NextResponse.json(
         { error: 'Query parameter is required' },
         { status: 400 }
       );
     }
 
-    const apiKey = process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
-    
-    if (!apiKey || apiKey === 'your_google_api_key_here') {
+    const apiKey = process.env.GOOGLE_PLACES_API_KEY;
+
+    if (!apiKey || apiKey === 'your_google_places_api_key') {
       return NextResponse.json(
-        { 
+        {
           error: 'Google Places API key not configured',
-          message: 'Please add your Google Places API key to environment variables'
+          code: 'not_configured',
+          message: 'Set GOOGLE_PLACES_API_KEY on the server.'
         },
-        { status: 500 }
+        { status: 503 }
       );
     }
 
     // Google Places Text Search API
     const searchUrl = `https://maps.googleapis.com/maps/api/place/textsearch/json?query=${encodeURIComponent(query)}&key=${apiKey}`;
     
-    console.log('=== SERVER-SIDE GOOGLE PLACES API CALL ===');
-    console.log('Query:', query);
-    console.log('API URL:', searchUrl);
-
     const response = await fetch(searchUrl);
     const data = await response.json();
-
-    console.log('Google API response status:', data.status);
-    console.log('Google API response results count:', data.results?.length || 0);
 
     if (data.status !== 'OK') {
       // ZERO_RESULTS is not an error — just no matches
@@ -46,12 +44,11 @@ export async function GET(request) {
         });
       }
 
-      console.warn('Google API error:', data);
+      console.warn('Google Places API error status:', data.status);
       return NextResponse.json(
         { 
           error: `Google Places API error: ${data.status}`,
-          message: data.error_message || 'Unknown Google API error',
-          details: data
+          message: data.error_message || 'Unknown Google API error'
         },
         { status: 400 }
       );
@@ -73,8 +70,6 @@ export async function GET(request) {
       user_ratings_total: place.user_ratings_total
     }));
 
-    console.log('Transformed results count:', results.length);
-
     return NextResponse.json({
       status: 'OK',
       results: results
@@ -87,8 +82,7 @@ export async function GET(request) {
     return NextResponse.json(
       { 
         error: 'Failed to fetch Google Places data',
-        message: error.message,
-        details: error.stack
+        message: 'Unexpected error contacting Google Places'
       },
       { status: 500 }
     );

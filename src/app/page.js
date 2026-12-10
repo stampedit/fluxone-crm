@@ -28,17 +28,7 @@ export default function Dashboard() {
     try {
       const result = await getSupabaseLeads();
       const leadsArray = result?.success !== undefined ? (result.data || []) : (Array.isArray(result) ? result : []);
-      // Merge localStorage status updates, follow-up dates, and schedule notes
-      const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-      const followUpDates = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      const scheduleNotesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-      const mergedLeads = leadsArray.map(l => ({
-        ...l,
-        status: statusUpdates[l.id] || l.status || 'new',
-        follow_up_date: followUpDates[l.id] || l.follow_up_date || null,
-        schedule_notes: scheduleNotesMap[l.id] || l.schedule_notes || null,
-      }));
-      setLeads(mergedLeads);
+      setLeads(leadsArray);
     } catch (error) {
       console.warn('Dashboard warning:', error.message);
       setLeads([]);
