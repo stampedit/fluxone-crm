@@ -122,6 +122,10 @@ export default function SettingsPage() {
   };
 
   const handleClearAllLocal = () => {
+    if (scanBrowserData().total > 0) {
+      alert('This browser still has records that are not in the database. Import them from Settings → Data first.');
+      return;
+    }
     if (!confirm('Clear all locally stored test data and reload the page?')) return;
     clearAllLocalData();
     alert('Local data cleared. The page will now reload.');
