@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { getLeads, getEmailTemplates, sendEmail, scheduleEmail, getEmailHistory } from '@/services/dataService';
+import { generateMessage, changeCTA, changeAngle, getMessagePresets } from '@/services/messageGenerator';
+import { getCurrentUser } from '@/services/authService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 
@@ -19,6 +21,7 @@ export default function EmailsPage() {
   const [scheduleSend, setScheduleSend] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const [scheduleTime, setScheduleTime] = useState('');
+  const [attachments, setAttachments] = useState([]);
   const [activeTab, setActiveTab] = useState('compose');
   const [searchTerm, setSearchTerm] = useState('');
   const [showTemplateEditor, setShowTemplateEditor] = useState(false);
@@ -32,6 +35,19 @@ export default function EmailsPage() {
     clicked: 0,
     converted: 0
   });
+  const [currentUser, setCurrentUser] = useState(null);
+  const [messageEdited, setMessageEdited] = useState(false);
+
+  // Message generator options
+  const [tone, setTone] = useState('conversational');
+  const [angle, setAngle] = useState('whoHandlesThis');
+  const [messageType, setMessageType] = useState('initial');
+  const [senderName, setSenderName] = useState('');
+  const [senderBusiness, setSenderBusiness] = useState('');
+  const [senderCity, setSenderCity] = useState('');
+  const [clientBusiness, setClientBusiness] = useState('');
+  const [generationVariation, setGenerationVariation] = useState(1);
+  const [generationOptions, setGenerationOptions] = useState(null);
 
   useEffect(() => {
     fetchData();
@@ -43,6 +59,12 @@ export default function EmailsPage() {
       setLeads(leadsData);
       setTemplates(templatesData);
       setEmailHistory(emailHistoryData);
+      const user = getCurrentUser();
+      if (user) {
+        setCurrentUser(user);
+        setSenderName(user.name || '');
+        setSenderBusiness(user.account?.name || '');
+      }
     } catch (error) {
       console.error('Error fetching data:', error);
     } finally {
@@ -50,13 +72,82 @@ export default function EmailsPage() {
     }
   };
 
+  const makeGenerationOptions = (template, lead) => ({
+    tone: template?.tone || tone || 'conversational',
+    angle: template?.angle || angle || 'whoHandlesThis',
+    messageType: template?.messageType || messageType || 'initial',
+    senderName: senderName || currentUser?.name || '',
+    senderBusiness: senderBusiness || currentUser?.account?.name || '',
+    senderCity: senderCity || lead?.city || lead?.state || '',
+    clientBusiness: clientBusiness || '',
+    variation: generationVariation,
+  });
+
+  const generatePreview = (lead, templateId) => {
+    const template = templates.find(t => t.id === templateId);
+    if (!template) return;
+    const options = makeGenerationOptions(template, lead);
+    const result = generateMessage(lead, options);
+    setSubject(result.subject);
+    setBody(result.body);
+    setTone(options.tone);
+    setAngle(options.angle);
+    setMessageType(options.messageType);
+    setSelectedTemplate(templateId);
+    setGenerationOptions({ ...options, lead });
+    setGenerationVariation((generationVariation || 1) + 1);
+    setMessageEdited(false);
+  };
+
   const handleTemplateChange = (templateId) => {
     const template = templates.find(t => t.id === templateId);
-    if (template) {
-      setSelectedTemplate(templateId);
+    if (!template) return;
+    setSelectedTemplate(templateId);
+    if (template.isPreset) {
+      const previewLead = leads.find(l => selectedLeads.includes(l.id)) || leads[0] || { business_name: 'Your business', city: 'your area' };
+      generatePreview(previewLead, templateId);
+    } else {
       setSubject(template.subject);
       setBody(template.body);
+      setMessageEdited(false);
     }
+  };
+
+  const regenerateEmail = () => {
+    const previewLead = leads.find(l => selectedLeads.includes(l.id)) || leads[0] || { business_name: 'Your business', city: 'your area' };
+    generatePreview(previewLead, selectedTemplate);
+  };
+
+  const shortenEmail = () => {
+    if (!selectedTemplate) return;
+    const previewLead = leads.find(l => selectedLeads.includes(l.id)) || leads[0] || { business_name: 'Your business', city: 'your area' };
+    const template = templates.find(t => t.id === selectedTemplate);
+    const options = { ...makeGenerationOptions(template, previewLead), tone: 'ultraShort', variation: generationVariation + 1 };
+    const result = generateMessage(previewLead, options);
+    setSubject(result.subject);
+    setBody(result.body);
+    setTone('ultraShort');
+    setGenerationVariation((generationVariation || 1) + 1);
+    setMessageEdited(false);
+  };
+
+  const changeEmailCTA = () => {
+    if (!selectedTemplate || !generationOptions) return;
+    const previewLead = generationOptions.lead || leads.find(l => selectedLeads.includes(l.id)) || leads[0] || { business_name: 'Your business', city: 'your area' };
+    const result = changeCTA(previewLead, { ...generationOptions, variation: (generationVariation || 1) + 1 });
+    setSubject(result.subject);
+    setBody(result.body);
+    setGenerationVariation((generationVariation || 1) + 1);
+  };
+
+  const changeEmailAngle = () => {
+    if (!selectedTemplate || !generationOptions) return;
+    const previewLead = generationOptions.lead || leads.find(l => selectedLeads.includes(l.id)) || leads[0] || { business_name: 'Your business', city: 'your area' };
+    const result = changeAngle(previewLead, { ...generationOptions, variation: (generationVariation || 1) + 1 });
+    setSubject(result.subject);
+    setBody(result.body);
+    setAngle(result.meta.angle);
+    setGenerationVariation((generationVariation || 1) + 1);
   };
 
   const handleLeadToggle = (leadId) => {
@@ -71,6 +162,34 @@ export default function EmailsPage() {
     setSelectedLeads(leads.map(lead => lead.id));
   };
 
+  const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024; // 5 MB per file
+
+  const handleFileChange = (e) => {
+    const files = Array.from(e.target.files || []);
+    files.forEach(file => {
+      if (file.size > MAX_ATTACHMENT_SIZE) {
+        alert(`File ${file.name} is too large. Max size is ${MAX_ATTACHMENT_SIZE / 1024 / 1024} MB.`);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const dataUrl = event.target.result;
+        const base64 = dataUrl.split(',')[1];
+        const contentType = file.type || 'application/octet-stream';
+        setAttachments(prev => [
+          ...prev,
+          { filename: file.name, contentType, content: base64, size: file.size }
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
+  };
+
+  const removeAttachment = (index) => {
+    setAttachments(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleSendEmail = async () => {
     if (selectedLeads.length === 0) {
       alert('Please select at least one lead to email');
@@ -79,21 +198,38 @@ export default function EmailsPage() {
 
     setSending(true);
     try {
-      // Get current user info
-      const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
-      
+      const user = currentUser || JSON.parse(localStorage.getItem('currentUser') || '{}');
+      const template = templates.find(t => t.id === selectedTemplate);
+      const baseOptions = template?.isPreset
+        ? makeGenerationOptions(template, selectedLeads[0])
+        : { tone, angle, messageType, senderName, senderBusiness, senderCity, clientBusiness, variation: generationVariation };
+
       // Send emails to each selected lead
-      for (const lead of selectedLeads) {
+      for (let i = 0; i < selectedLeads.length; i++) {
+        const lead = selectedLeads[i];
+        let finalSubject = subject;
+        let finalBody = body;
+
+        // If the message has not been manually edited, generate a personalized version per lead
+        if (template?.isPreset && !messageEdited && generationOptions) {
+          const options = { ...baseOptions, variation: (generationVariation || 1) + i };
+          const result = generateMessage(lead, options);
+          finalSubject = result.subject;
+          finalBody = result.body;
+        }
+
         const emailData = {
           to: lead.email,
-          subject,
-          body,
+          subject: finalSubject,
+          body: finalBody,
+          fromName: senderName || user.name || 'User',
           template: selectedTemplate,
           campaign: campaignName || 'Manual Send',
           recipientName: lead.contactName,
           businessName: lead.businessName,
-          sender: currentUser.name || 'User',
-          senderRole: currentUser.role || 'admin'
+          sender: user.name || 'User',
+          senderRole: user.role || 'admin',
+          attachments
         };
 
         if (scheduleSend && scheduleDate && scheduleTime) {
@@ -114,11 +250,12 @@ export default function EmailsPage() {
         opened: prev.opened,
         clicked: prev.clicked
       }));
-      
+
       alert(`${scheduleSend ? 'Email scheduled' : 'Email sent'} to ${selectedLeads.length} lead(s)`);
       setSelectedLeads([]);
       setSubject('');
       setBody('');
+      setMessageEdited(false);
       setSelectedTemplate('');
       setCampaignName('');
       setScheduleSend(false);
@@ -142,7 +279,8 @@ export default function EmailsPage() {
       id: Date.now(),
       name: newTemplateName,
       subject: newTemplateSubject,
-      body: newTemplateBody
+      body: newTemplateBody,
+      isPreset: false
     };
 
     setTemplates(prev => [...prev, newTemplate]);
@@ -472,6 +610,62 @@ export default function EmailsPage() {
                                 </select>
                               </div>
 
+                              {/* Message Settings */}
+                              <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '8px' }}>
+                                <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '10px' }}>
+                                  Message Settings
+                                </label>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px', marginBottom: '10px' }}>
+                                  <div>
+                                    <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Tone</label>
+                                    <select value={tone} onChange={(e) => { setTone(e.target.value); }} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                      <option value="conversational">Conversational</option>
+                                      <option value="direct">Direct</option>
+                                      <option value="networking">Networking</option>
+                                      <option value="professional">Professional</option>
+                                      <option value="ultraShort">Ultra Short</option>
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Angle</label>
+                                    <select value={angle} onChange={(e) => { setAngle(e.target.value); }} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                      <option value="whoHandlesThis">Who Handles This?</option>
+                                      <option value="localIntro">Local Introduction</option>
+                                      <option value="specificService">Specific Service</option>
+                                      <option value="contractor">Contractor</option>
+                                      <option value="networking">Networking</option>
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Type</label>
+                                    <select value={messageType} onChange={(e) => { setMessageType(e.target.value); }} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                      <option value="initial">Initial</option>
+                                      <option value="followup1">Follow-up 1</option>
+                                      <option value="followup2">Follow-up 2</option>
+                                      <option value="followup3">Follow-up 3</option>
+                                      <option value="linkedin">LinkedIn</option>
+                                    </select>
+                                  </div>
+                                </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px', marginBottom: '10px' }}>
+                                  <input type="text" placeholder="Your name" value={senderName} onChange={(e) => setSenderName(e.target.value)} className="input" style={{ fontSize: '13px' }} />
+                                  <input type="text" placeholder="Your business" value={senderBusiness} onChange={(e) => setSenderBusiness(e.target.value)} className="input" style={{ fontSize: '13px' }} />
+                                  <input type="text" placeholder="Your city" value={senderCity} onChange={(e) => setSenderCity(e.target.value)} className="input" style={{ fontSize: '13px' }} />
+                                  <input type="text" placeholder="Managed client business (optional)" value={clientBusiness} onChange={(e) => setClientBusiness(e.target.value)} className="input" style={{ fontSize: '13px' }} />
+                                </div>
+                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                  <button onClick={regenerateEmail} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Regenerate</button>
+                                  <button onClick={shortenEmail} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Shorten</button>
+                                  <button onClick={changeEmailCTA} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Change CTA</button>
+                                  <button onClick={changeEmailAngle} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Change Angle</button>
+                                </div>
+                                {selectedLeads.length > 1 && !messageEdited && (
+                                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '8px 0 0 0' }}>
+                                    Each selected lead will get a personalized version of this message.
+                                  </p>
+                                )}
+                              </div>
+
                               <div>
                                 <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
                                   Subject Line
@@ -479,7 +673,7 @@ export default function EmailsPage() {
                                 <input
                                   type="text"
                                   value={subject}
-                                  onChange={(e) => setSubject(e.target.value)}
+                                  onChange={(e) => { setSubject(e.target.value); setMessageEdited(true); }}
                                   className="input"
                                   placeholder="Enter compelling subject..."
                                 />
@@ -491,7 +685,7 @@ export default function EmailsPage() {
                                 </label>
                                 <textarea
                                   value={body}
-                                  onChange={(e) => setBody(e.target.value)}
+                                  onChange={(e) => { setBody(e.target.value); setMessageEdited(true); }}
                                   rows={8}
                                   className="textarea"
                                   placeholder="Write your message here..."
@@ -499,6 +693,31 @@ export default function EmailsPage() {
                                 <div style={{ textAlign: 'right', fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
                                   {body.length}/500 characters
                                 </div>
+                              </div>
+
+                              <div>
+                                <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                                  Attachments
+                                </label>
+                                <input
+                                  type="file"
+                                  multiple
+                                  onChange={handleFileChange}
+                                  className="input"
+                                  style={{ padding: '8px', fontSize: '13px' }}
+                                />
+                                {attachments.length > 0 && (
+                                  <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    {attachments.map((file, idx) => (
+                                      <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '12px' }}>
+                                        <span>{file.filename} ({(file.size / 1024).toFixed(1)} KB)</span>
+                                        <button onClick={() => removeAttachment(idx)} className="btn btn-secondary" style={{ fontSize: '11px', padding: '2px 8px' }}>
+                                          Remove
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -530,6 +749,7 @@ export default function EmailsPage() {
                               setScheduleSend(false);
                               setScheduleDate('');
                               setScheduleTime('');
+                              setAttachments([]);
                             }}
                             className="btn btn-secondary"
                           >
@@ -633,7 +853,7 @@ export default function EmailsPage() {
                                   {template.name}
                                 </h4>
                                 <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
-                                  Created: {new Date(template.id).toLocaleDateString()}
+                                  {template.isPreset ? 'AI-free generated preset' : `Created: ${new Date(template.id).toLocaleDateString()}`}
                                 </p>
                               </div>
                               <button
@@ -645,10 +865,10 @@ export default function EmailsPage() {
                               </button>
                             </div>
                             <div style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
-                              <strong>Subject:</strong> {template.subject}
+                              <strong>Subject:</strong> {template.subject || (template.isPreset ? '(Generated per lead)' : '')}
                             </div>
                             <div style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
-                              <strong>Message:</strong> {template.body.substring(0, 100)}...
+                              <strong>Message:</strong> {template.isPreset ? '(Generated based on lead and settings)' : `${template.body.substring(0, 100)}...`}
                             </div>
                             <button
                               onClick={() => handleTemplateChange(template.id)}

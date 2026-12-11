@@ -8,12 +8,16 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const query = searchParams.get('query');
-    
+    const pageToken = searchParams.get('pagetoken');
+
     if (!query || query.length > 300) {
       return NextResponse.json(
         { error: 'Query parameter is required' },
         { status: 400 }
       );
+    }
+    if (pageToken && (pageToken.length > 500 || /[\r\n]/.test(pageToken))) {
+      return NextResponse.json({ error: 'Invalid page token' }, { status: 400 });
     }
 
     const apiKey = process.env.GOOGLE_PLACES_API_KEY;
@@ -29,9 +33,12 @@ export async function GET(request) {
       );
     }
 
-    // Google Places Text Search API
-    const searchUrl = `https://maps.googleapis.com/maps/api/place/textsearch/json?query=${encodeURIComponent(query)}&key=${apiKey}`;
-    
+    const urlParams = new URLSearchParams({ query, key: apiKey });
+    if (pageToken) {
+      urlParams.set('pagetoken', pageToken);
+    }
+    const searchUrl = `https://maps.googleapis.com/maps/api/place/textsearch/json?${urlParams.toString()}`;
+
     const response = await fetch(searchUrl);
     const data = await response.json();
 
@@ -40,13 +47,14 @@ export async function GET(request) {
       if (data.status === 'ZERO_RESULTS') {
         return NextResponse.json({
           status: 'OK',
-          results: []
+          results: [],
+          next_page_token: null
         });
       }
 
       console.warn('Google Places API error status:', data.status);
       return NextResponse.json(
-        { 
+        {
           error: `Google Places API error: ${data.status}`,
           message: data.error_message || 'Unknown Google API error'
         },
@@ -72,15 +80,15 @@ export async function GET(request) {
 
     return NextResponse.json({
       status: 'OK',
-      results: results
+      results,
+      next_page_token: data.next_page_token || null
     });
 
   } catch (error) {
-    console.warn('=== SERVER-SIDE GOOGLE PLACES API WARNING ===');
-    console.warn('Error:', error.message);
+    console.warn('Google Places request failed:', error.message);
 
     return NextResponse.json(
-      { 
+      {
         error: 'Failed to fetch Google Places data',
         message: 'Unexpected error contacting Google Places'
       },
