@@ -48,6 +48,9 @@ const validateMagicBytes = (extension, buffer, filename) => {
   if ((extension === 'docx' || extension === 'xlsx' || extension === 'pptx') && !(buffer[0] === 0x50 && buffer[1] === 0x4b)) {
     fail(`Attachment "${filename}" does not match its declared Office document type.`);
   }
+  if ((extension === 'doc' || extension === 'xls' || extension === 'ppt') && !buffer.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) {
+    fail(`Attachment "${filename}" does not match its declared legacy Office document type.`);
+  }
 };
 
 export function validateAttachments(input) {

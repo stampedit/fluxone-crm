@@ -175,11 +175,17 @@ export const hasPermissionSync = hasPermission
 
 const PAGE_PERMISSIONS = {
   '/dashboard': 'dashboard.view',
+  '/lead-finder': 'leads.view',
+  '/autopilot': 'leads.view',
+  '/pipeline': 'leads.view',
+  '/messages': 'emails.view',
   '/employees': 'employees.view',
   '/clients': 'clients.view',
   '/invoices': 'invoices.view',
   '/leads': 'leads.view',
   '/schedule': 'schedule.view',
+  '/settings': 'settings.view',
+  '/integrations': 'settings.view',
 }
 
 export const canAccessPage = (page) => {

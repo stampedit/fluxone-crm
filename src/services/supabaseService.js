@@ -468,6 +468,96 @@ export const getDashboardStats = async () => {
   })
 }
 
+
+// Durable outreach messages. Binary attachment content is stored only for drafts
+// and sending-time reconstruction; the lead_messages row always carries metadata.
+const attachmentMetadata = (attachments = []) => attachments.map((attachment) => ({
+  filename: attachment.filename,
+  contentType: attachment.contentType,
+  size: attachment.size,
+}))
+
+export const createMessageRecord = async (messageData) => {
+  const accountId = requireAccountId('save message')
+  const user = getCurrentUserSync()
+  return run('save message', async () => {
+    const nowIso = now()
+    const row = {
+      lead_id: isValidUUID(String(messageData.leadId || messageData.lead_id || '')) ? (messageData.leadId || messageData.lead_id) : null,
+      account_id: accountId,
+      subject: messageData.subject || '',
+      body: messageData.body || '',
+      html_body: messageData.html || null,
+      template_id: messageData.template || messageData.templateId || 'custom',
+      status: messageData.status || 'draft',
+      recipient_email: messageData.to || messageData.recipientEmail || messageData.recipient_email || '',
+      sender_email: messageData.senderEmail || messageData.sender_email || user?.email || '',
+      direction: 'outbound',
+      provider: messageData.provider || 'pending',
+      attachments_metadata: attachmentMetadata(messageData.attachments),
+      scheduled_for: messageData.scheduledFor || messageData.scheduled_for || null,
+      approved_at: messageData.status === 'approved' ? nowIso : (messageData.approvedAt || null),
+      approved_by: messageData.status === 'approved' ? user?.id || null : (messageData.approvedBy || null),
+      created_by: user?.id || null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    }
+    const { data, error } = await supabase.from('lead_messages').insert([row]).select().single()
+    if (error) throw error
+
+    const attachments = Array.isArray(messageData.attachments) ? messageData.attachments : []
+    if (attachments.length) {
+      const attachmentRows = attachments.map((attachment) => ({
+        message_id: data.id,
+        account_id: accountId,
+        filename: attachment.filename,
+        content_type: attachment.contentType,
+        size_bytes: attachment.size,
+        content_base64: attachment.content,
+      }))
+      const { error: attachmentError } = await supabase.from('message_attachments').insert(attachmentRows)
+      if (attachmentError) {
+        await supabase.from('lead_messages').update({ status: 'failed', error: 'Attachment could not be saved before sending.', updated_at: now() }).eq('id', data.id)
+        throw attachmentError
+      }
+    }
+    return data
+  })
+}
+
+export const updateMessageRecord = async (id, updates) => {
+  requireDbId('update message', id)
+  const accountId = requireAccountId('update message')
+  return run('update message', async () => {
+    const { data, error } = await supabase
+      .from('lead_messages')
+      .update({ ...updates, updated_at: now() })
+      .eq('id', id)
+      .eq('account_id', accountId)
+      .select()
+      .single()
+    if (error) throw error
+    return data
+  })
+}
+
+export const getMessageRecords = async (leadId = null) => {
+  const accountId = requireAccountId('load messages')
+  return run('load messages', async () => {
+    let query = supabase
+      .from('lead_messages')
+      .select('*')
+      .eq('account_id', accountId)
+      .order('created_at', { ascending: false })
+    if (leadId) query = query.eq('lead_id', leadId)
+    const { data, error } = await query
+    if (error) throw error
+    return data || []
+  })
+}
+
+export const saveMessageDraft = async (messageData) => createMessageRecord({ ...messageData, status: 'draft' })
+
 export const deleteAllMessages = async () => {
   const accountId = requireAccountId('delete all messages')
   return run('delete all messages', async () => {

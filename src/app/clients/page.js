@@ -7,6 +7,7 @@ import { generateMessage, changeCTA, changeAngle, getMessagePresets } from '@/se
 import { getCurrentUser } from '@/services/authService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
+import { readAttachmentFiles } from '@/lib/clientAttachments';
 
 export default function ClientsPage() {
   const [clients, setClients] = useState([]);
@@ -144,27 +145,11 @@ export default function ClientsPage() {
     }
   };
 
-  const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024; // 5 MB per file
-
-  const handleFileChange = (e) => {
+  const handleFileChange = async (e) => {
     const files = Array.from(e.target.files || []);
-    files.forEach(file => {
-      if (file.size > MAX_ATTACHMENT_SIZE) {
-        alert(`File ${file.name} is too large. Max size is ${MAX_ATTACHMENT_SIZE / 1024 / 1024} MB.`);
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const dataUrl = event.target.result;
-        const base64 = dataUrl.split(',')[1];
-        const contentType = file.type || 'application/octet-stream';
-        setAttachments(prev => [
-          ...prev,
-          { filename: file.name, contentType, content: base64, size: file.size }
-        ]);
-      };
-      reader.readAsDataURL(file);
-    });
+    const { attachments: accepted, errors } = await readAttachmentFiles(files, attachments);
+    if (errors.length) alert(errors.join(String.fromCharCode(10)));
+    if (accepted.length) setAttachments(prev => [...prev, ...accepted]);
     e.target.value = '';
   };
 

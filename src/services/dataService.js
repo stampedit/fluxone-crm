@@ -1,4 +1,5 @@
 import { authFetch } from '@/lib/apiClient';
+import { createMessageRecord } from './supabaseService';
 // Business Search Service - Ready for Google API Integration
 // Mock implementation that can be easily swapped with real Google Places API
 
@@ -695,21 +696,35 @@ let mockEmailHistory = []; // Start empty for real business use
 let emailIdCounter = 1000;
 
 export const sendEmail = async (emailData) => {
-  const res = await authFetch('/api/send-email', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(emailData),
-  });
+  // Create the durable approved record before contacting the provider. If the
+  // provider rejects the request, the same row is marked failed instead of
+  // creating a false successful local history entry.
+  const messageRecord = await createMessageRecord({ ...emailData, status: 'approved' });
+  const requestBody = { ...emailData, messageRecordId: messageRecord.id };
 
-  const result = await res.json();
+  let res;
+  let result;
+  try {
+    res = await authFetch('/api/send-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    });
+    result = await res.json();
+  } catch (error) {
+    // Network failures leave the durable record in 'approved' rather than a fake sent state.
+    throw error;
+  }
+
   if (!res.ok) {
     throw new Error(result.error || 'Failed to send email');
   }
 
-  // Trim base64 content out of the local history copy to keep storage small
   const historyAttachments = emailData.attachments
     ? emailData.attachments.map(a => ({ filename: a.filename, contentType: a.contentType, size: a.size }))
     : emailData.attachments;
+
+  const persistedMessage = result.messageRecord || messageRecord;
 
   const newEmail = {
     id: emailIdCounter++,
@@ -718,27 +733,32 @@ export const sendEmail = async (emailData) => {
     status: 'sent',
     sentAt: new Date().toISOString(),
     messageId: result.messageId,
+    provider: result.provider,
+    messageRecordId: messageRecord.id,
     openedAt: null,
     clicked: false,
   };
   mockEmailHistory.unshift(newEmail);
-  return newEmail;
+  return { ...newEmail, persistedMessage, providerAccepted: result.providerAccepted === true };
 };
 
 export const getEmailHistory = () => Promise.resolve(mockEmailHistory);
 
-export const scheduleEmail = (emailData) => {
+export const scheduleEmail = async (emailData) => {
+  const persistedMessage = await createMessageRecord({ ...emailData, status: 'scheduled' });
   const newEmail = {
     id: emailIdCounter++,
     ...emailData,
+    attachments: emailData.attachments?.map(a => ({ filename: a.filename, contentType: a.contentType, size: a.size })),
     status: 'scheduled',
     scheduledFor: emailData.scheduledFor,
     sentAt: null,
     openedAt: null,
-    clicked: false
+    clicked: false,
+    messageRecordId: persistedMessage.id,
   };
   mockEmailHistory.unshift(newEmail);
-  return Promise.resolve(newEmail);
+  return { ...newEmail, persistedMessage };
 };
 
 export const markEmailOpened = (emailId) => {

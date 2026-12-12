@@ -317,6 +317,13 @@ export default function SettingsPage() {
                           {integrationStatus?.hunter ? 'Configured' : 'Not configured'}
                         </span>
                       </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', padding: '12px 0' }}>
+                        <div>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Microsoft 365 mailbox</div>
+                          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>OAuth connection for approved outreach sending</div>
+                        </div>
+                        <a href="/integrations" className="btn btn-secondary btn-sm">Manage mailbox</a>
+                      </div>
                       </div>
                     )}
                   </div>
