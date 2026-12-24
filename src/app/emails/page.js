@@ -50,10 +50,6 @@ export default function EmailsPage() {
   const [generationVariation, setGenerationVariation] = useState(1);
   const [generationOptions, setGenerationOptions] = useState(null);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
   const fetchData = async () => {
     try {
       const [leadsData, templatesData, emailHistoryData] = await Promise.all([getLeads(), getEmailTemplates(), getEmailHistory()]);
@@ -72,6 +68,11 @@ export default function EmailsPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => fetchData());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const makeGenerationOptions = (template, lead) => ({
     tone: template?.tone || tone || 'conversational',

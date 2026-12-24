@@ -108,7 +108,7 @@ export interface Invoice {
   subtotal: number
   tax: number
   total: number
-  items: any[]
+  items: unknown[]
   notes: string
   account_id: string
   created_at: string

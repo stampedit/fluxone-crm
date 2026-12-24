@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { deleteAllLeads, deleteAllClients, deleteAllMessages, clearAllLocalData } from '@/services/supabaseService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
@@ -36,7 +36,7 @@ export default function SettingsPage() {
   const [importResult, setImportResult] = useState(null);
   const isAdmin = getCurrentUserSync()?.role === 'admin';
 
-  const loadIntegrationStatus = async () => {
+  const loadIntegrationStatus = useCallback(async () => {
     try {
       const res = await authFetch('/api/integrations/status');
       const body = await res.json();
@@ -44,7 +44,7 @@ export default function SettingsPage() {
     } catch (error) {
       setIntegrationStatus({ error: error.message });
     }
-  };
+  }, []);
 
   const handleImportBrowserData = async () => {
     setImporting(true);
@@ -79,15 +79,18 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
-    // Load saved settings from localStorage
-    const savedProfile = JSON.parse(localStorage.getItem('fluxone_business_profile') || 'null');
-    if (savedProfile) setFormData(savedProfile);
-    const savedGeneral = JSON.parse(localStorage.getItem('fluxone_general_settings') || 'null');
-    if (savedGeneral) setGeneralSettings(savedGeneral);
-    localStorage.removeItem('fluxone_integrations');
-    setBrowserData(scanBrowserData());
-    if (isAdmin) loadIntegrationStatus();
-  }, []);
+    const frame = window.requestAnimationFrame(() => {
+      // Load saved settings from localStorage
+      const savedProfile = JSON.parse(localStorage.getItem('fluxone_business_profile') || 'null');
+      if (savedProfile) setFormData(savedProfile);
+      const savedGeneral = JSON.parse(localStorage.getItem('fluxone_general_settings') || 'null');
+      if (savedGeneral) setGeneralSettings(savedGeneral);
+      localStorage.removeItem('fluxone_integrations');
+      setBrowserData(scanBrowserData());
+      if (isAdmin) loadIntegrationStatus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isAdmin, loadIntegrationStatus]);
 
   const handleDeleteAllLeads = async () => {
     if (!confirm('Are you sure you want to delete ALL leads?')) return;

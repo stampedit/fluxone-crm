@@ -25,14 +25,6 @@ export default function LeadFinderPage() {
   const [leadStatus, setLeadStatus] = useState('new');
   const [targetCount, setTargetCount] = useState('25');
 
-  useEffect(() => {
-    fetchSavedLeads();
-  }, []);
-
-  useEffect(() => {
-    setSearchResults([]);
-  }, [industry, location]);
-
   const fetchSavedLeads = async () => {
     try {
       const result = await getLeads();
@@ -44,6 +36,16 @@ export default function LeadFinderPage() {
       console.warn('Error fetching saved leads:', error);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => fetchSavedLeads());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setSearchResults([]));
+    return () => window.cancelAnimationFrame(frame);
+  }, [industry, location]);
 
   const handleSearch = async () => {
     if (!industry.trim() && !location.trim()) {
@@ -638,7 +640,7 @@ export default function LeadFinderPage() {
                 Start Searching for Leads
               </h3>
               <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: 0 }}>
-                Use the search above to find businesses. Try queries like "dental offices in Minneapolis MN" or "cleaning services in Chicago IL".
+                Use the search above to find businesses. Try queries like &quot;dental offices in Minneapolis MN&quot; or &quot;cleaning services in Chicago IL&quot;.
               </p>
             </div>
           </div>

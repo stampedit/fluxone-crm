@@ -10,10 +10,12 @@ export const MICROSOFT_SCOPES = [
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 
 export class MicrosoftGraphError extends Error {
-  constructor(message, code = 'microsoft_graph_error') {
+  constructor(message, code = 'microsoft_graph_error', details = {}) {
     super(message);
     this.name = 'MicrosoftGraphError';
     this.code = code;
+    this.status = details.status;
+    this.graphCode = details.graphCode;
   }
 }
 
@@ -172,7 +174,11 @@ export async function graphFetch(path, { accessToken, method = 'GET', body } = {
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new MicrosoftGraphError(data.error?.message || `Microsoft Graph request failed (${response.status}).`, 'graph_request_failed');
+    throw new MicrosoftGraphError(
+      data.error?.message || `Microsoft Graph request failed (${response.status}).`,
+      'graph_request_failed',
+      { status: response.status, graphCode: data.error?.code }
+    );
   }
   if (response.status === 202) return null;
   return response.json().catch(() => null);

@@ -57,10 +57,6 @@ export default function ClientsPage() {
   const [clientBusiness, setClientBusiness] = useState('');
   const [generationVariation, setGenerationVariation] = useState(1);
 
-  useEffect(() => {
-    fetchClients();
-  }, []);
-
   const fetchClients = async () => {
     try {
       const [clientsResult, templatesData] = await Promise.all([getClients(), getEmailTemplates()]);
@@ -80,6 +76,11 @@ export default function ClientsPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => fetchClients());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const handleAddClient = async (e) => {
     e.preventDefault();

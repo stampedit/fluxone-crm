@@ -502,25 +502,18 @@ export const createMessageRecord = async (messageData) => {
       created_at: nowIso,
       updated_at: nowIso,
     }
-    const { data, error } = await supabase.from('lead_messages').insert([row]).select().single()
-    if (error) throw error
-
     const attachments = Array.isArray(messageData.attachments) ? messageData.attachments : []
-    if (attachments.length) {
-      const attachmentRows = attachments.map((attachment) => ({
-        message_id: data.id,
-        account_id: accountId,
-        filename: attachment.filename,
-        content_type: attachment.contentType,
-        size_bytes: attachment.size,
-        content_base64: attachment.content,
-      }))
-      const { error: attachmentError } = await supabase.from('message_attachments').insert(attachmentRows)
-      if (attachmentError) {
-        await supabase.from('lead_messages').update({ status: 'failed', error: 'Attachment could not be saved before sending.', updated_at: now() }).eq('id', data.id)
-        throw attachmentError
-      }
-    }
+    const attachmentRows = attachments.map((attachment) => ({
+      filename: attachment.filename,
+      content_type: attachment.contentType,
+      size_bytes: attachment.size,
+      content_base64: attachment.content,
+    }))
+    const { data, error } = await supabase.rpc('create_message_with_attachments', {
+      p_message: row,
+      p_attachments: attachmentRows,
+    })
+    if (error) throw error
     return data
   })
 }

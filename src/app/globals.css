@@ -839,6 +839,12 @@ html, body {
   border-left: 3px solid var(--purple);
 }
 
+.calendar-event-message {
+  background: var(--primary-glow);
+  color: var(--primary-dark);
+  border-left: 3px solid var(--primary);
+}
+
 /* Mobile calendar - simple list */
 .calendar-list {
   display: none;

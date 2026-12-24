@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getCurrentUser, updateOnboardingStep, getOnboardingProgress, completeOnboarding } from '@/services/authService';
 
@@ -18,7 +18,7 @@ export default function OnboardingPage() {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
-  const onboardingSteps = [
+  const onboardingSteps = useMemo(() => [
     {
       id: 'welcome',
       title: 'Welcome to Minor Cleaning Service!',
@@ -61,26 +61,29 @@ export default function OnboardingPage() {
       description: 'Congratulations on completing your onboarding! You\'re ready to start.',
       component: 'CompleteStep'
     }
-  ];
+  ], []);
 
   useEffect(() => {
-    const user = getCurrentUser();
-    if (!user) {
-      router.push('/login');
-      return;
-    }
-    
-    if (user.onboardingComplete) {
-      router.push('/');
-      return;
-    }
-    
-    const progress = getOnboardingProgress();
-    if (progress) {
-      const stepIndex = onboardingSteps.findIndex(step => step.id === progress.currentStep.id);
-      setCurrentStep(stepIndex);
-    }
-  }, [router]);
+    const frame = window.requestAnimationFrame(() => {
+      const user = getCurrentUser();
+      if (!user) {
+        router.push('/login');
+        return;
+      }
+
+      if (user.onboardingComplete) {
+        router.push('/');
+        return;
+      }
+
+      const progress = getOnboardingProgress();
+      if (progress) {
+        const stepIndex = onboardingSteps.findIndex(step => step.id === progress.currentStep.id);
+        setCurrentStep(stepIndex);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [router, onboardingSteps]);
 
   const handleNext = async () => {
     setLoading(true);
@@ -115,13 +118,13 @@ export default function OnboardingPage() {
       case 'WelcomeStep':
         return (
           <div style={{ textAlign: 'center', padding: '40px 20px' }}>
-            <div style={{ fontSize: '48px', marginBottom: '20px' }}>Welcome! We're excited to have you join our team at Minor Cleaning Service.</div>
+            <div style={{ fontSize: '48px', marginBottom: '20px' }}>Welcome! We&apos;re excited to have you join our team at Minor Cleaning Service.</div>
             <p style={{ fontSize: '18px', color: 'var(--text-secondary)', marginBottom: '30px' }}>
               This onboarding process will take about 10-15 minutes and will help you get familiar with our systems, procedures, and expectations.
             </p>
             <div style={{ background: 'var(--bg-secondary)', padding: '20px', borderRadius: '8px', textAlign: 'left' }}>
               <h3 style={{ fontSize: '16px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '12px' }}>
-                What you'll learn:
+                What you&apos;ll learn:
               </h3>
               <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                 <li style={{ marginBottom: '8px', display: 'flex', alignItems: 'center' }}>
@@ -138,7 +141,7 @@ export default function OnboardingPage() {
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center' }}>
                   <span style={{ color: 'var(--primary)', marginRight: '8px' }}>4.</span>
-                  Tools and equipment you'll be using
+                  Tools and equipment you&apos;ll be using
                 </li>
               </ul>
             </div>
@@ -505,13 +508,13 @@ export default function OnboardingPage() {
       case 'CompleteStep':
         return (
           <div style={{ textAlign: 'center', padding: '40px 20px' }}>
-            <div style={{ fontSize: '48px', marginBottom: '20px' }}>Congratulations! You've successfully completed your onboarding.</div>
+            <div style={{ fontSize: '48px', marginBottom: '20px' }}>Congratulations! You&apos;ve successfully completed your onboarding.</div>
             <p style={{ fontSize: '18px', color: 'var(--text-secondary)', marginBottom: '30px' }}>
-              You're now ready to start your journey with Minor Cleaning Service. We're excited to have you on our team!
+              You&apos;re now ready to start your journey with Minor Cleaning Service. We&apos;re excited to have you on our team!
             </p>
             <div style={{ background: 'var(--bg-secondary)', padding: '20px', borderRadius: '8px', textAlign: 'left' }}>
               <h3 style={{ fontSize: '16px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '12px' }}>
-                What's Next:
+                What&apos;s Next:
               </h3>
               <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                 <li style={{ marginBottom: '8px', display: 'flex', alignItems: 'center' }}>
@@ -535,7 +538,7 @@ export default function OnboardingPage() {
             
             <div style={{ marginTop: '30px', padding: '16px', background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)', borderRadius: '8px', color: 'white' }}>
               <p style={{ fontSize: '16px', fontWeight: '600', margin: '0' }}>
-                Welcome to the team! We're here to support you every step of the way.
+                Welcome to the team! We&apos;re here to support you every step of the way.
               </p>
             </div>
           </div>

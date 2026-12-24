@@ -7,8 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run",
+    "test": "vitest run tests/unit tests/integration",
     "test:unit": "vitest run tests/unit",
+    "test:browser": "playwright test",
     "db:start": "supabase start",
     "db:reset": "supabase db reset"
   },
@@ -23,6 +24,7 @@
     "sanitize-html": "2.18.2"
   },
   "devDependencies": {
+    "@playwright/test": "1.56.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",

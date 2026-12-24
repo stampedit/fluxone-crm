@@ -696,9 +696,8 @@ let mockEmailHistory = []; // Start empty for real business use
 let emailIdCounter = 1000;
 
 export const sendEmail = async (emailData) => {
-  // Create the durable approved record before contacting the provider. If the
-  // provider rejects the request, the same row is marked failed instead of
-  // creating a false successful local history entry.
+  // Create the durable approved record before contacting the provider. The API
+  // then claims it atomically so a refresh/retry cannot submit it twice.
   const messageRecord = await createMessageRecord({ ...emailData, status: 'approved' });
   const requestBody = { ...emailData, messageRecordId: messageRecord.id };
 
@@ -712,12 +711,17 @@ export const sendEmail = async (emailData) => {
     });
     result = await res.json();
   } catch (error) {
-    // Network failures leave the durable record in 'approved' rather than a fake sent state.
+    error.messageRecordId = messageRecord.id;
     throw error;
   }
 
   if (!res.ok) {
-    throw new Error(result.error || 'Failed to send email');
+    const error = new Error(result.error || 'Failed to send email');
+    error.code = result.code;
+    error.deliveryStatus = result.deliveryStatus;
+    error.deliveryUncertain = result.deliveryUncertain === true;
+    error.messageRecordId = messageRecord.id;
+    throw error;
   }
 
   const historyAttachments = emailData.attachments
@@ -730,7 +734,7 @@ export const sendEmail = async (emailData) => {
     id: emailIdCounter++,
     ...emailData,
     attachments: historyAttachments,
-    status: 'sent',
+    status: 'provider_accepted',
     sentAt: new Date().toISOString(),
     messageId: result.messageId,
     provider: result.provider,

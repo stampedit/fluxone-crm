@@ -27,5 +27,5 @@ export async function createUser({ accountId, role } = {}) {
   const client = anon();
   const { data: session, error: sErr } = await client.auth.signInWithPassword({ email, password });
   if (sErr) throw sErr;
-  return { id: data.user.id, email, client, token: session.session.access_token };
+  return { id: data.user.id, email, password, client, token: session.session.access_token };
 }

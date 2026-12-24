@@ -42,11 +42,6 @@ export default function PipelinePage() {
   const [meetingNotes, setMeetingNotes] = useState('');
   const router = useRouter();
 
-  useEffect(() => {
-    fetchLeads();
-    fetchGroups();
-  }, []);
-
   const patchLead = (leadId, patch) => {
     setLeads(prev => prev.map(l => l.id === leadId ? { ...l, ...patch } : l));
     setSelectedLead(prev => prev && prev.id === leadId ? { ...prev, ...patch } : prev);
@@ -143,6 +138,14 @@ export default function PipelinePage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      fetchLeads();
+      fetchGroups();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const handleDragStart = (e, lead) => {
     setDraggedLead(lead);

@@ -39,10 +39,10 @@ const formatSize = (bytes = 0) => {
 };
 
 const statusClass = (status) => {
-  if (status === 'sent') return 'badge badge-success';
-  if (status === 'failed') return 'badge badge-danger';
+  if (status === 'sent' || status === 'provider_accepted') return 'badge badge-success';
+  if (status === 'failed' || status === 'delivery_uncertain') return 'badge badge-danger';
   if (status === 'scheduled') return 'badge badge-blue';
-  if (status === 'approved' || status === 'queued') return 'badge badge-warning';
+  if (status === 'approved' || status === 'queued' || status === 'sending') return 'badge badge-warning';
   return 'badge badge-gray';
 };
 
@@ -218,7 +218,7 @@ function MessagesContent() {
   const leadHistory = selectedLeadMessages.filter((message) => !['scheduled', 'draft'].includes(message.status));
   const scheduledMessages = messages.filter((message) => message.status === 'scheduled');
   const selectedScheduledMessages = selectedLeadMessages.filter((message) => message.status === 'scheduled');
-  const sentCount = messages.filter((message) => message.status === 'sent').length;
+  const sentCount = messages.filter((message) => ['sent', 'provider_accepted'].includes(message.status)).length;
   const failedCount = messages.filter((message) => message.status === 'failed').length;
 
   const updateMessageInState = (record) => {
@@ -337,7 +337,7 @@ function MessagesContent() {
     try {
       const result = await sendEmail(composerPayload());
       if (result.persistedMessage) updateMessageInState(result.persistedMessage);
-      setComposerStatus('sent');
+      setComposerStatus('provider_accepted');
       setSavedDraftId(null);
       setAttachments([]);
       try {
@@ -348,7 +348,7 @@ function MessagesContent() {
       }
       showNotice('success', `The email provider accepted the message for ${selectedLead.email}.`);
     } catch (error) {
-      setComposerStatus('draft');
+      setComposerStatus(error.deliveryUncertain ? 'delivery_uncertain' : 'draft');
       showNotice('error', error.message || 'The email provider did not accept the message.');
     } finally {
       setSending(false);
@@ -479,8 +479,8 @@ function MessagesContent() {
                             <p>{selectedLead.business_name || selectedLead.businessName}</p>
                           </div>
                         </div>
-                        <span className={composerStatus === 'sent' ? 'badge badge-success' : composerStatus === 'approved' ? 'badge badge-warning' : 'badge badge-gray'}>
-                          {composerStatus === 'sent' ? 'Sent' : composerStatus === 'approved' ? 'Approved' : savedDraftId ? 'Saved draft' : 'Draft'}
+                        <span className={statusClass(composerStatus)}>
+                          {composerStatus === 'provider_accepted' || composerStatus === 'sent' ? 'Provider accepted' : composerStatus === 'delivery_uncertain' ? 'Delivery uncertain' : composerStatus === 'approved' ? 'Approved' : savedDraftId ? 'Saved draft' : 'Draft'}
                         </span>
                       </div>
 

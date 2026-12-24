@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import sanitizeHtml from 'sanitize-html';
@@ -6,6 +7,7 @@ import { validateAttachments, AttachmentValidationError } from '@/lib/server/att
 import { MAX_SEND_EMAIL_REQUEST_BYTES } from '@/lib/attachments';
 import {
   getMicrosoftConfig,
+  getServiceSupabase,
   getValidMicrosoftConnection,
   graphFetch,
   graphMessagePayload,
@@ -16,11 +18,29 @@ const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX = 30;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DUPLICATE_STATUSES = new Set(['sending', 'provider_accepted', 'delivery_uncertain', 'sent']);
 
 const rateBuckets = globalThis.__fluxoneEmailRateBuckets || new Map();
 globalThis.__fluxoneEmailRateBuckets = rateBuckets;
 
-const jsonError = (status, code, message) => NextResponse.json({ error: message, code }, { status });
+const jsonError = (status, code, message, extra = {}) => NextResponse.json({ error: message, code, ...extra }, { status });
+
+class SendPersistenceError extends Error {
+  constructor(message, cause) {
+    super(message);
+    this.name = 'SendPersistenceError';
+    this.code = 'send_persistence_failed';
+    this.cause = cause;
+  }
+}
+
+class ProviderConfigurationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ProviderConfigurationError';
+    this.code = 'not_configured';
+  }
+}
 
 function checkRateLimit(accountId) {
   const now = Date.now();
@@ -59,27 +79,97 @@ async function readLimitedJson(request) {
   }
 }
 
-const updateDurableMessage = async ({ accountId, messageRecordId, updates }) => {
+const updateDurableMessage = async ({ accountId, messageRecordId, updates, attemptId }) => {
   if (!UUID_PATTERN.test(String(messageRecordId || ''))) return null;
-  try {
-    const service = getServiceSupabase();
-    const { data, error } = await service
-      .from('lead_messages')
-      .update({ ...updates, updated_at: new Date().toISOString() })
-      .eq('id', messageRecordId)
-      .eq('account_id', accountId)
-      .select()
-      .single();
-    if (error) throw error;
-    return data;
-  } catch (error) {
-    console.error('Durable message update failed:', error.message);
-    return null;
-  }
+  let query = getServiceSupabase()
+    .from('lead_messages')
+    .update({ ...updates, updated_at: new Date().toISOString() })
+    .eq('id', messageRecordId)
+    .eq('account_id', accountId);
+  if (attemptId) query = query.eq('send_attempt_id', attemptId);
+  const { data, error } = await query.select().maybeSingle();
+  if (error) throw new SendPersistenceError('Could not persist the email delivery state.', error);
+  return data;
 };
 
+const claimDurableMessage = async ({ accountId, messageRecordId, provider, userId }) => {
+  if (messageRecordId == null || messageRecordId === '') return { claimed: false, attemptId: null };
+  if (!UUID_PATTERN.test(String(messageRecordId))) {
+    return { error: jsonError(400, 'invalid_message_record', 'The durable message record is invalid.') };
+  }
+
+  const service = getServiceSupabase();
+  const attemptId = randomUUID();
+  const attemptedAt = new Date().toISOString();
+  const { data: claimed, error: claimError } = await service
+    .from('lead_messages')
+    .update({
+      status: 'sending',
+      provider,
+      send_attempt_id: attemptId,
+      provider_attempted_at: attemptedAt,
+      provider_accepted_at: null,
+      sent_by: userId,
+      error: null,
+      updated_at: attemptedAt,
+    })
+    .eq('id', messageRecordId)
+    .eq('account_id', accountId)
+    .in('status', ['approved', 'queued', 'scheduled'])
+    .is('sent_at', null)
+    .is('provider_attempted_at', null)
+    .select()
+    .maybeSingle();
+
+  if (claimError) throw new SendPersistenceError('Could not claim the durable email record.', claimError);
+  if (claimed) return { claimed: true, attemptId, record: claimed };
+
+  const { data: existing, error: lookupError } = await service
+    .from('lead_messages')
+    .select('status')
+    .eq('id', messageRecordId)
+    .eq('account_id', accountId)
+    .maybeSingle();
+  if (lookupError) throw new SendPersistenceError('Could not inspect the durable email record.', lookupError);
+  if (!existing) return { error: jsonError(404, 'message_not_found', 'The durable message record was not found.') };
+  if (DUPLICATE_STATUSES.has(existing.status)) {
+    return {
+      error: jsonError(409, 'duplicate_send_prohibited', 'This message already has a provider attempt. Do not retry it automatically.', {
+        deliveryStatus: existing.status,
+      }),
+    };
+  }
+  return { error: jsonError(409, 'message_not_sendable', 'Only approved, queued or scheduled messages can be sent.') };
+};
+
+const finishDurableMessage = async ({ accountId, messageRecordId, attemptId, outcome }) =>
+  updateDurableMessage({ accountId, messageRecordId, attemptId, updates: outcome });
+
+const providerOutcomeIsUncertain = (error) => {
+  if (error instanceof ProviderConfigurationError) return false;
+  if (error instanceof MicrosoftGraphError) {
+    if (['mailbox_disconnected', 'token_refresh_failed', 'token_decode_failed', 'mailbox_unavailable', 'not_configured'].includes(error.code)) return false;
+    return !error.status || error.status >= 500;
+  }
+  return true;
+};
+
+const markProviderFailure = async ({ accountId, messageRecordId, attemptId, provider, uncertain }) =>
+  finishDurableMessage({
+    accountId,
+    messageRecordId,
+    attemptId,
+    outcome: {
+      status: uncertain ? 'delivery_uncertain' : 'failed',
+      provider,
+      error: uncertain
+        ? 'The provider outcome could not be confirmed. Do not retry automatically.'
+        : 'The email provider rejected the message.',
+    },
+  });
+
 const sendWithMicrosoft = async ({ accountId, to, subject, body, html, attachments }) => {
-  const { accessToken } = await getValidMicrosoftConnection(accountId);
+  const { accessToken, connection } = await getValidMicrosoftConnection(accountId);
   await graphFetch('/me/sendMail', {
     method: 'POST',
     accessToken,
@@ -89,6 +179,7 @@ const sendWithMicrosoft = async ({ accountId, to, subject, body, html, attachmen
     provider: 'microsoft',
     providerAccepted: true,
     messageId: null,
+    sender: connection.email,
     attachmentCount: attachments.length,
     message: 'Email accepted by Microsoft Graph',
   };
@@ -101,7 +192,7 @@ const sendWithLegacySmtp = async ({ to, subject, body, fromName, html, attachmen
   const smtpPass = process.env.SMTP_PASS;
 
   if (!smtpUser || !smtpPass) {
-    return jsonError(503, 'not_configured', 'Email sending is not configured.');
+    throw new ProviderConfigurationError('Email sending is not configured.');
   }
 
   const transporter = nodemailer.createTransport({
@@ -130,6 +221,17 @@ const sendWithLegacySmtp = async ({ to, subject, body, fromName, html, attachmen
     attachmentCount: attachments.length,
     message: 'Email accepted by the configured email provider',
   };
+};
+
+const providerErrorResponse = (provider, error) => {
+  if (provider === 'microsoft' && error instanceof MicrosoftGraphError
+      && ['mailbox_disconnected', 'token_refresh_failed', 'token_decode_failed', 'mailbox_unavailable'].includes(error.code)) {
+    return jsonError(503, 'mailbox_disconnected', 'Microsoft 365 is disconnected or authorization has expired. Reconnect the mailbox before sending.');
+  }
+  if (error instanceof ProviderConfigurationError) {
+    return jsonError(503, 'not_configured', 'Email sending is not configured.');
+  }
+  return jsonError(502, 'provider_error', provider === 'microsoft' ? 'Microsoft Graph could not send the email.' : 'The email provider could not send the email.');
 };
 
 // Microsoft Graph OAuth is the preferred sender. Legacy SMTP remains available
@@ -176,77 +278,92 @@ export async function POST(request) {
 
     const cleanHtml = html ? sanitizeMessageHtml(html) : undefined;
     const microsoftConfig = getMicrosoftConfig();
-    if (microsoftConfig.configured) {
-      try {
-        const outcome = await sendWithMicrosoft({
-          accountId: auth.membership.account_id,
-          to,
-          subject,
-          body,
-          html: cleanHtml,
-          attachments: validatedAttachments,
-        });
-        const messageRecord = await updateDurableMessage({
-          accountId: auth.membership.account_id,
-          messageRecordId,
-          updates: {
-            status: 'sent',
-            provider: outcome.provider,
-            provider_message_id: outcome.messageId,
-            sent_at: new Date().toISOString(),
-            error: null,
-          },
-        });
-        return NextResponse.json({ success: true, ...outcome, messageRecord });
-      } catch (error) {
-        await updateDurableMessage({
-          accountId: auth.membership.account_id,
-          messageRecordId,
-          updates: { status: 'failed', provider: 'microsoft', error: 'Microsoft Graph could not send the email.' },
-        });
-        if (error instanceof MicrosoftGraphError && ['mailbox_disconnected', 'token_refresh_failed', 'token_decode_failed', 'mailbox_unavailable'].includes(error.code)) {
-          return jsonError(503, 'mailbox_disconnected', 'Microsoft 365 is disconnected or authorization has expired. Reconnect the mailbox before sending.');
-        }
-        console.error('Microsoft Graph send error:', error.message);
-        return jsonError(502, 'provider_error', 'Microsoft Graph could not send the email.');
-      }
+    const provider = microsoftConfig.configured ? 'microsoft' : process.env.LEGACY_SMTP_ENABLED === 'true' ? 'legacy_smtp' : null;
+    if (!provider) {
+      return jsonError(503, 'sending_disabled', 'Server email sending is disabled. Connect Microsoft 365 or explicitly enable legacy SMTP.');
     }
 
-    if (process.env.LEGACY_SMTP_ENABLED === 'true') {
+    const claim = await claimDurableMessage({
+      accountId: auth.membership.account_id,
+      messageRecordId,
+      provider,
+      userId: auth.user.id,
+    });
+    if (claim.error) return claim.error;
+
+    const send = provider === 'microsoft'
+      ? () => sendWithMicrosoft({ accountId: auth.membership.account_id, to, subject, body, html: cleanHtml, attachments: validatedAttachments })
+      : () => sendWithLegacySmtp({ to, subject, body, fromName, html: cleanHtml, attachments: validatedAttachments });
+
+    let outcome;
+    try {
+      outcome = await send();
+    } catch (providerError) {
+      const uncertain = providerOutcomeIsUncertain(providerError);
       try {
-        const outcome = await sendWithLegacySmtp({
-          to,
-          subject,
-          body,
-          fromName,
-          html: cleanHtml,
-          attachments: validatedAttachments,
-        });
-        const messageRecord = await updateDurableMessage({
+        await markProviderFailure({
           accountId: auth.membership.account_id,
           messageRecordId,
-          updates: {
-            status: 'sent',
-            provider: outcome.provider,
-            provider_message_id: outcome.messageId,
-            sent_at: new Date().toISOString(),
-            error: null,
-          },
+          attemptId: claim.attemptId,
+          provider,
+          uncertain,
         });
-        return NextResponse.json({ success: true, ...outcome, messageRecord });
-      } catch (error) {
-        await updateDurableMessage({
-          accountId: auth.membership.account_id,
-          messageRecordId,
-          updates: { status: 'failed', provider: 'legacy_smtp', error: 'The email provider could not send the email.' },
+      } catch (persistenceError) {
+        console.error('Email outcome persistence failed:', persistenceError.cause?.message || persistenceError.message);
+        return jsonError(503, 'send_persistence_failed', 'The provider outcome could not be saved. Do not retry this message automatically.', {
+          deliveryStatus: 'unknown',
         });
-        throw error;
       }
+      console.error(`${provider} send error:`, providerError.message);
+      return providerErrorResponse(provider, providerError);
     }
 
-    return jsonError(503, 'sending_disabled', 'Server email sending is disabled. Connect Microsoft 365 or explicitly enable legacy SMTP.');
+    const acceptedAt = new Date().toISOString();
+    let messageRecord;
+    try {
+      messageRecord = await finishDurableMessage({
+        accountId: auth.membership.account_id,
+        messageRecordId,
+        attemptId: claim.attemptId,
+        outcome: {
+          status: 'provider_accepted',
+          provider: outcome.provider,
+          provider_message_id: outcome.messageId,
+          provider_accepted_at: acceptedAt,
+          sent_at: acceptedAt,
+          sent_by: auth.user.id,
+          error: null,
+        },
+      });
+      if (claim.claimed && !messageRecord) throw new SendPersistenceError('The claimed email record could not be finalized.');
+    } catch (persistenceError) {
+      console.error('Email acceptance persistence failed:', persistenceError.cause?.message || persistenceError.message);
+      try {
+        await finishDurableMessage({
+          accountId: auth.membership.account_id,
+          messageRecordId,
+          attemptId: claim.attemptId,
+          outcome: {
+            status: 'delivery_uncertain',
+            provider: outcome.provider,
+            error: 'The provider accepted the email, but that result could not be persisted. Do not retry automatically.',
+          },
+        });
+      } catch (uncertainError) {
+        console.error('Could not mark delivery uncertain:', uncertainError.cause?.message || uncertainError.message);
+      }
+      return jsonError(503, 'delivery_uncertain', 'The provider accepted the email, but FluxOne could not save that result. Do not retry it automatically.', {
+        providerAccepted: true,
+        deliveryUncertain: true,
+      });
+    }
+
+    return NextResponse.json({ success: true, ...outcome, messageRecord });
   } catch (error) {
-    console.error('Email send error:', error.message);
+    console.error('Email send error:', error.cause?.message || error.message);
+    if (error instanceof SendPersistenceError) {
+      return jsonError(503, 'send_persistence_failed', 'The durable email record could not be updated. No provider request was sent.');
+    }
     return jsonError(502, 'provider_error', 'Failed to send email');
   }
 }
