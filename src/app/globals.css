@@ -2183,7 +2183,44 @@ body[data-device="mobile"] .card-body h3 {
 }
 
 /* ========== FLUXONE 2.0 AUTOPILOT ========== */
-.autopilot-page { max-width: 980px; }
+.autopilot-page { max-width: 1180px; }
+.autopilot-header { align-items: flex-start; display: flex; justify-content: space-between; gap: 20px; }
+.autopilot-header h1, .card-header h2 { margin: 0; }
+.card-header h2 { font-size: 17px; font-weight: 750; }
+.autopilot-tabs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
+.autopilot-tabs .btn { border-radius: 999px; padding: 9px 16px; }
+.autopilot-stats { display: grid; gap: 16px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 22px; }
+.autopilot-stats .stat-card { padding: 20px; }
+.autopilot-stats .stat-icon { background: var(--error-light); color: var(--primary); font-size: 20px; }
+.autopilot-stats .stat-value { font-size: 30px; }
+.autopilot-columns { display: grid; gap: 20px; grid-template-columns: minmax(0, 1.2fr) minmax(280px, .8fr); margin-bottom: 22px; }
+.autopilot-card-stack { display: grid; gap: 14px; }
+.autopilot-detail { align-items: center; border-bottom: 1px solid var(--border-light); display: flex; justify-content: space-between; gap: 16px; padding-bottom: 12px; }
+.autopilot-detail:last-child { border-bottom: 0; padding-bottom: 0; }
+.autopilot-detail span, .autopilot-item span, .autopilot-item small, .autopilot-lead-option small { color: var(--text-muted); display: block; font-size: 12px; }
+.autopilot-detail strong { font-size: 13px; text-align: right; }
+.autopilot-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.autopilot-item { align-items: center; display: flex; gap: 16px; justify-content: space-between; padding: 14px 16px; }
+.card.autopilot-item { border-radius: 12px; }
+.autopilot-item strong { display: block; font-size: 14px; margin-bottom: 3px; }
+.autopilot-stack { display: grid; gap: 12px; }
+.autopilot-empty { color: var(--text-muted); font-size: 13px; margin: 0; }
+.autopilot-assign-card { margin-bottom: 20px; }
+.autopilot-config { display: grid; gap: 14px; grid-template-columns: 1fr 180px; margin-bottom: 16px; }
+.autopilot-config label { color: var(--text-secondary); display: grid; font-size: 12px; font-weight: 650; gap: 7px; }
+.autopilot-config input { border: 1px solid var(--border); border-radius: 10px; font: inherit; padding: 10px 12px; }
+.autopilot-industries { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+.autopilot-industries label { align-items: center; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 999px; display: inline-flex; font-size: 12px; font-weight: 600; gap: 7px; padding: 8px 11px; }
+.autopilot-lead-list { border: 1px solid var(--border); border-radius: 12px; display: grid; margin-bottom: 16px; max-height: 320px; overflow: auto; }
+.autopilot-lead-option { align-items: center; border-bottom: 1px solid var(--border-light); cursor: pointer; display: flex; gap: 12px; padding: 12px 14px; }
+.autopilot-lead-option:last-child { border-bottom: 0; }
+.autopilot-lead-option:hover { background: var(--bg-secondary); }
+.autopilot-draft-header { align-items: flex-start; display: flex; justify-content: space-between; gap: 16px; }
+.autopilot-draft-header p { color: var(--text-muted); font-size: 12px; margin: 6px 0 0; }
+.autopilot-draft-body { color: var(--text-secondary); font: inherit; line-height: 1.65; margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; }
+.autopilot-notice { border-radius: 12px; font-size: 13px; font-weight: 650; margin-bottom: 18px; padding: 12px 14px; }
+.autopilot-notice.success { background: var(--success-light); color: #166534; }
+.autopilot-notice.error { background: var(--error-light); color: var(--primary-dark); }
 .autopilot-hero { margin-bottom: 22px; }
 .autopilot-hero .card-body { padding: 28px; }
 .autopilot-hero h2 { font-size: 26px; letter-spacing: -0.03em; margin: 16px 0 10px; }
@@ -2192,4 +2229,16 @@ body[data-device="mobile"] .card-body h3 {
 .autopilot-step { padding: 18px; }
 .autopilot-step span { color: var(--primary); display: block; font-size: 12px; font-weight: 900; margin-bottom: 10px; }
 .autopilot-step strong { color: var(--text-primary); font-size: 15px; line-height: 1.4; }
+@media (max-width: 900px) {
+  .autopilot-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .autopilot-columns { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .autopilot-page { padding-bottom: 92px; }
+  .autopilot-header { align-items: stretch; flex-direction: column; }
+  .autopilot-stats, .autopilot-config { grid-template-columns: 1fr; }
+  .autopilot-item { align-items: flex-start; flex-direction: column; }
+  .autopilot-actions { justify-content: stretch; }
+  .autopilot-actions .btn { flex: 1; }
+}
 @media (max-width: 800px) { .autopilot-grid { grid-template-columns: 1fr; } }

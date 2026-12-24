@@ -7,6 +7,11 @@ import { GET as scrapeGET } from '@/app/api/scrape-emails/route';
 import { POST as sendPOST } from '@/app/api/send-email/route';
 import { POST as spellPOST } from '@/app/api/spell-check/route';
 import { GET as statusGET } from '@/app/api/integrations/status/route';
+import { GET as autopilotStateGET } from '@/app/api/autopilot/state/route';
+import { POST as autopilotQueuePOST } from '@/app/api/autopilot/queue/route';
+import { POST as autopilotProcessPOST } from '@/app/api/autopilot/process/route';
+import { POST as autopilotControlPOST } from '@/app/api/autopilot/control/route';
+import { POST as autopilotApprovalsPOST } from '@/app/api/autopilot/approvals/route';
 
 let adminUser, operator, employee, outsider, otherAccount;
 
@@ -34,6 +39,11 @@ const routes = [
   ['send-email', () => sendPOST(req('/api/send-email', { method: 'POST', body: { to: 'a@b.co', subject: 's', body: 'b' } }))],
   ['spell-check', () => spellPOST(req('/api/spell-check', { method: 'POST', body: { text: 'helo' } }))],
   ['integrations/status', () => statusGET(req('/api/integrations/status'))],
+  ['autopilot/state', () => autopilotStateGET(req('/api/autopilot/state'))],
+  ['autopilot/queue', () => autopilotQueuePOST(req('/api/autopilot/queue', { method: 'POST', body: { leadIds: [] } }))],
+  ['autopilot/process', () => autopilotProcessPOST(req('/api/autopilot/process', { method: 'POST', body: {} }))],
+  ['autopilot/control', () => autopilotControlPOST(req('/api/autopilot/control', { method: 'POST', body: { action: 'pause' } }))],
+  ['autopilot/approvals', () => autopilotApprovalsPOST(req('/api/autopilot/approvals', { method: 'POST', body: {} }))],
 ];
 
 describe('API routes require authentication', () => {

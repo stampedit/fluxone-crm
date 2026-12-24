@@ -1,4 +1,4 @@
-name: Phase B Verification
+name: FluxOne Verification
 
 on:
   pull_request:
@@ -42,6 +42,14 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run browser verification
         run: npm run test:browser
+      - name: Upload browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxone-browser-screenshots
+          path: test-results/**/screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 30
       - name: Stop local Supabase
         if: always()
         run: npx supabase stop --no-backup

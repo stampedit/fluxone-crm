@@ -1,0 +1,465 @@
+import { generateMessage, normalizeLead } from '@/services/messageGenerator';
+import { getServiceSupabase } from '@/lib/server/microsoftGraph';
+import { safeFetch } from '@/lib/server/safeFetch';
+
+const CAMPAIGN_NAME = 'MCS Autopilot — Sioux Falls';
+const DEFAULT_INDUSTRIES = [
+  'property_management',
+  'apartment_complexes',
+  'commercial_offices',
+  'car_dealerships',
+  'contractors',
+  'industrial_facilities',
+];
+const INDUSTRY_KEYWORDS = {
+  property_management: ['property management', 'property manager', 'real estate', 'rental'],
+  apartment_complexes: ['apartment', 'residential', 'housing', 'multi-family', 'multifamily'],
+  commercial_offices: ['office', 'corporate', 'business park', 'professional'],
+  car_dealerships: ['dealer', 'dealership', 'auto', 'automotive', 'cars'],
+  contractors: ['contractor', 'construction', 'builder', 'remodel', 'roofing', 'plumbing', 'electric'],
+  industrial_facilities: ['industrial', 'warehouse', 'factory', 'manufacturing', 'distribution'],
+};
+const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+const STRICT_EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const BAD_EMAIL_PARTS = ['noreply', 'no-reply', 'example.', 'domain.', 'sentry', 'wixpress', '.png', '.jpg', '.svg', 'schema.org', 'w3.org'];
+const FETCH_OPTIONS = {
+  headers: {
+    'User-Agent': 'FluxOneBot/1.0 (+business research)',
+    Accept: 'text/html,application/xhtml+xml',
+  },
+  timeoutMs: 8000,
+  maxBytes: 750 * 1024,
+  maxRedirects: 2,
+};
+
+const now = () => new Date().toISOString();
+const asArray = (value) => (Array.isArray(value) ? value : []);
+const domainFrom = (value) => {
+  try {
+    const url = /^https?:\/\//i.test(value || '') ? new URL(value) : new URL(`https://${value}`);
+    return url.hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return '';
+  }
+};
+const normalizeEmails = (values) => [...new Set(asArray(values).map((value) => String(value).toLowerCase().trim()))]
+  .filter((email) => STRICT_EMAIL_RE.test(email) && email.length <= 80 && !BAD_EMAIL_PARTS.some((part) => email.includes(part)));
+
+export function extractPublicContacts(html, source = 'website') {
+  const text = String(html || '');
+  const mailto = [...text.matchAll(/mailto:([^"'?\s>]+)/gi)].map((match) => decodeURIComponent(match[1]));
+  return normalizeEmails([...mailto, ...(text.match(EMAIL_RE) || [])]).map((email) => ({
+    email,
+    source,
+    confidence: mailto.includes(email) ? 0.9 : 0.65,
+  }));
+}
+
+export function summarizeResearch(lead, page = null) {
+  const domain = domainFrom(lead.website);
+  const title = page?.text?.match(/<title[^>]*>([^<]{1,160})<\/title>/i)?.[1]?.trim() || '';
+  return {
+    businessName: lead.business_name || '',
+    website: lead.website || '',
+    domain,
+    category: lead.category || '',
+    city: lead.city || '',
+    state: lead.state || '',
+    rating: Number(lead.rating || 0),
+    reviews: Number(lead.reviews_count || 0),
+    pageTitle: title,
+    pageFetched: Boolean(page?.ok),
+    researchedAt: now(),
+  };
+}
+
+export function qualifyLead(lead, research, contacts, campaign = {}) {
+  const haystack = [
+    lead.business_name, lead.category, lead.industry, lead.address, lead.city, lead.state,
+    research?.pageTitle, research?.domain,
+  ].filter(Boolean).join(' ').toLowerCase();
+  const targets = asArray(campaign.target_industries?.length ? campaign.target_industries : DEFAULT_INDUSTRIES);
+  const matched = targets.filter((target) => asArray(INDUSTRY_KEYWORDS[target]).some((keyword) => haystack.includes(keyword)));
+  const area = String(campaign.service_area || 'Sioux Falls, SD').toLowerCase();
+  const city = area.split(',')[0]?.trim();
+  const state = area.split(',')[1]?.trim();
+  const locationText = `${lead.city || ''} ${lead.state || ''} ${lead.address || ''}`.toLowerCase();
+  const inArea = !city || locationText.includes(city) || (state && locationText.includes(state));
+  const hasContact = Boolean(lead.email || contacts.length);
+  const score = Math.min(100,
+    (matched.length ? 45 : 0) +
+    (inArea ? 20 : 0) +
+    (hasContact ? 20 : 0) +
+    (lead.website || research?.website ? 10 : 0) +
+    (Number(lead.reviews_count || research?.reviews || 0) > 0 ? 5 : 0));
+  const reasons = [];
+  if (matched.length) reasons.push(`Matches target industry: ${matched.join(', ')}`);
+  if (inArea) reasons.push(`Appears to serve the ${campaign.service_area || 'Sioux Falls, SD'} area`);
+  if (hasContact) reasons.push('A public contact path was found');
+  if (!hasContact) reasons.push('No usable public email/contact was found');
+  return { score, qualified: score >= 65 && hasContact, matchedIndustries: matched, inArea, hasContact, reasons };
+}
+
+const defaultFetchPage = (website) => {
+  if (!website) return Promise.resolve({ ok: false, status: 0, url: '', text: '' });
+  const url = /^https?:\/\//i.test(website) ? website : `https://${website}`;
+  return safeFetch(url, FETCH_OPTIONS);
+};
+
+const defaultHunterLookup = async (domain) => {
+  const key = process.env.HUNTER_API_KEY;
+  if (!domain || !key || key === 'your_hunter_api_key') return [];
+  const params = new URLSearchParams({ domain, api_key: key, limit: '5' });
+  const response = await fetch(`https://api.hunter.io/v2/domain-search?${params}`, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) return [];
+  const body = await response.json().catch(() => ({}));
+  return normalizeEmails(asArray(body?.data?.emails).map((item) => item.value)).map((email) => ({
+    email,
+    source: 'hunter',
+    confidence: 0.8,
+  }));
+};
+
+export async function discoverContacts(lead, { fetchPage = defaultFetchPage, hunterLookup = defaultHunterLookup } = {}) {
+  const contacts = [];
+  const page = await fetchPage(lead.website).catch(() => ({ ok: false, text: '', url: '' }));
+  if (page?.ok) contacts.push(...extractPublicContacts(page.text, 'website'));
+  const hunter = await hunterLookup(domainFrom(lead.website)).catch(() => []);
+  contacts.push(...asArray(hunter));
+  if (lead.email) contacts.push({ email: String(lead.email).toLowerCase(), source: 'lead_record', confidence: 1 });
+  const unique = new Map();
+  for (const contact of contacts) {
+    if (!contact?.email || !STRICT_EMAIL_RE.test(contact.email)) continue;
+    unique.set(contact.email, contact);
+  }
+  return { contacts: [...unique.values()], page };
+}
+
+export async function ensureAutopilotCampaign(client, accountId, config = {}) {
+  const { data: existing, error } = await client
+    .from('lead_campaigns')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('name', CAMPAIGN_NAME)
+    .maybeSingle();
+  if (error) throw error;
+  const targetIndustries = asArray(config.targetIndustries).length ? config.targetIndustries : DEFAULT_INDUSTRIES;
+  const updates = {
+    service_area: config.serviceArea || 'Sioux Falls, SD',
+    target_industries: targetIndustries,
+    discovery_mode: 'manual',
+    outreach_mode: 'human_approval',
+    daily_send_limit: Number(config.dailySendLimit || 10),
+    status: 'active',
+    autopilot_enabled: true,
+    updated_at: now(),
+  };
+  if (existing) {
+    const { data, error: updateError } = await client
+      .from('lead_campaigns')
+      .update(updates)
+      .eq('id', existing.id)
+      .eq('account_id', accountId)
+      .select()
+      .single();
+    if (updateError) throw updateError;
+    return data;
+  }
+  const { data, error: insertError } = await client
+    .from('lead_campaigns')
+    .insert({
+      account_id: accountId,
+      name: CAMPAIGN_NAME,
+      description: 'Controlled draft generation for manually selected MCS prospects. No autonomous sending.',
+      ...updates,
+    })
+    .select()
+    .single();
+  if (insertError) throw insertError;
+  return data;
+}
+
+export async function assignLeadsToAutopilot({ client, accountId, leadIds, config = {} }) {
+  const campaign = await ensureAutopilotCampaign(client, accountId, config);
+  const { data, error } = await client.rpc('enqueue_autopilot_leads', {
+    p_account_id: accountId,
+    p_campaign_id: campaign.id,
+    p_lead_ids: leadIds,
+  });
+  if (error) throw error;
+  return { campaign, inserted: Number(data || 0) };
+}
+
+const recordActivity = async (service, { accountId, leadId, type, description, metadata = {} }) => {
+  await service.from('lead_activities').insert({
+    account_id: accountId,
+    lead_id: leadId,
+    activity_type: type,
+    description,
+    metadata,
+  });
+};
+
+const setQueueStatus = async (service, item, updates) => {
+  const { error } = await service
+    .from('autopilot_queue_items')
+    .update({ ...updates, updated_at: now() })
+    .eq('id', item.id)
+    .eq('account_id', item.account_id);
+  if (error) throw error;
+};
+
+export async function processAutopilotQueue({
+  accountId,
+  userId = null,
+  limit = 1,
+  fetchPage,
+  hunterLookup,
+} = {}) {
+  const service = getServiceSupabase();
+  const { data: claimed, error: claimError } = await service.rpc('claim_autopilot_queue_items', {
+    p_account_id: accountId,
+    p_limit: Math.min(Math.max(Number(limit) || 1, 1), 10),
+  });
+  if (claimError) throw claimError;
+  const items = asArray(claimed);
+  if (!items.length) return { processed: 0, results: [] };
+
+  const { data: leads, error: leadError } = await service
+    .from('leads')
+    .select('*')
+    .eq('account_id', accountId)
+    .in('id', items.map((item) => item.lead_id));
+  if (leadError) throw leadError;
+  const { data: campaign, error: campaignError } = await service
+    .from('lead_campaigns')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('id', items[0].campaign_id)
+    .single();
+  if (campaignError) throw campaignError;
+
+  const results = [];
+  for (const item of items) {
+    const lead = leads.find((candidate) => candidate.id === item.lead_id);
+    try {
+      if (!lead) throw new Error('Queued lead no longer exists');
+      const { contacts, page } = await discoverContacts(lead, { fetchPage, hunterLookup });
+      const research = summarizeResearch(lead, page);
+      const qualification = qualifyLead(lead, research, contacts, campaign);
+      await setQueueStatus(service, item, {
+        status: qualification.qualified ? 'qualified' : 'skipped',
+        stage: 'qualification',
+        research,
+        contacts,
+        qualification,
+        last_error: qualification.qualified ? null : qualification.reasons.join('; '),
+      });
+      await recordActivity(service, {
+        accountId,
+        leadId: item.lead_id,
+        type: qualification.qualified ? 'autopilot_qualified' : 'autopilot_skipped',
+        description: qualification.qualified
+          ? `Qualified for outreach with score ${qualification.score}.`
+          : `Skipped: ${qualification.reasons.join('; ')}`,
+        metadata: { score: qualification.score, contacts: contacts.length, queue_item_id: item.id },
+      });
+      if (!qualification.qualified) {
+        results.push({ id: item.id, status: 'skipped' });
+        continue;
+      }
+
+      const recipient = contacts.find((contact) => contact.source !== 'hunter')?.email || contacts[0]?.email || lead.email;
+      const generated = generateMessage(lead, {
+        tone: 'professional',
+        angle: 'specificService',
+        messageType: 'initial',
+        senderName: 'James',
+        senderBusiness: 'Minor Cleaning Service',
+        senderCity: 'Sioux Falls',
+      });
+      await setQueueStatus(service, item, { status: 'drafting', stage: 'draft', last_error: null });
+      const draftPayload = {
+        account_id: accountId,
+        lead_id: item.lead_id,
+        subject: generated.subject,
+        body: generated.body,
+        template_id: 'autopilot_mcs',
+        status: 'draft',
+        recipient_email: recipient || '',
+        sender_email: 'contact@minorcleaningservices.com',
+        direction: 'outbound',
+        provider: 'manual',
+        created_by: userId,
+      };
+      const draftQuery = item.draft_message_id
+        ? service.from('lead_messages').update(draftPayload)
+          .eq('account_id', accountId)
+          .eq('id', item.draft_message_id)
+          .eq('status', 'draft')
+        : service.from('lead_messages').insert(draftPayload);
+      const { data: draft, error: draftError } = await draftQuery
+        .select('id,subject,body,status,recipient_email')
+        .single();
+      if (draftError) throw draftError;
+      await setQueueStatus(service, item, {
+        status: 'draft_ready',
+        stage: 'approval',
+        draft_message_id: draft.id,
+        last_error: null,
+      });
+      await recordActivity(service, {
+        accountId,
+        leadId: item.lead_id,
+        type: 'autopilot_draft_ready',
+        description: 'Draft generated and is waiting for human approval.',
+        metadata: { queue_item_id: item.id, draft_message_id: draft.id },
+      });
+      results.push({ id: item.id, status: 'draft_ready', draft });
+    } catch (error) {
+      const failed = item.attempts >= item.max_attempts;
+      await setQueueStatus(service, item, {
+        status: failed ? 'failed' : 'queued',
+        stage: failed ? 'failed' : 'queued',
+        claimed_at: null,
+        last_error: error?.message || 'Autopilot processing failed',
+      });
+      await recordActivity(service, {
+        accountId,
+        leadId: item.lead_id,
+        type: failed ? 'autopilot_failed' : 'autopilot_retry_queued',
+        description: error?.message || 'Autopilot processing failed',
+        metadata: { queue_item_id: item.id, attempts: item.attempts },
+      });
+      results.push({ id: item.id, status: failed ? 'failed' : 'queued', error: error?.message });
+    }
+  }
+  return { processed: results.length, results };
+}
+
+export async function getAutopilotState({ client, accountId }) {
+  const [{ data: campaigns, error: campaignError }, { data: queue, error: queueError }, { data: leads, error: leadError }, { data: activities, error: activityError }] = await Promise.all([
+    client.from('lead_campaigns').select('*').eq('account_id', accountId).eq('name', CAMPAIGN_NAME).order('created_at', { ascending: false }),
+    client.from('autopilot_queue_items').select('*').eq('account_id', accountId).order('created_at', { ascending: false }),
+    client.from('leads').select('*').eq('account_id', accountId).order('created_at', { ascending: false }),
+    client.from('lead_activities').select('*').eq('account_id', accountId).like('activity_type', 'autopilot%').order('created_at', { ascending: false }).limit(100),
+  ]);
+  for (const error of [campaignError, queueError, leadError, activityError]) if (error) throw error;
+  const draftIds = asArray(queue).map((item) => item.draft_message_id).filter(Boolean);
+  const { data: drafts, error: draftError } = draftIds.length
+    ? await client.from('lead_messages').select('*').eq('account_id', accountId).in('id', draftIds)
+    : { data: [], error: null };
+  if (draftError) throw draftError;
+  const { data: replies, error: replyError } = await client
+    .from('lead_messages')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('status', 'received')
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (replyError) throw replyError;
+  const leadById = new Map(asArray(leads).map((lead) => [lead.id, lead]));
+  const draftById = new Map(asArray(drafts).map((draft) => [draft.id, draft]));
+  const queuedLeadIds = new Set(asArray(queue).map((item) => item.lead_id));
+  const items = asArray(queue).map((item) => ({ ...item, lead: leadById.get(item.lead_id) || null, draft: draftById.get(item.draft_message_id) || null }));
+  const stats = {
+    queued: items.filter((item) => ['queued', 'researching', 'drafting', 'needs_revision'].includes(item.status)).length,
+    researched: items.filter((item) => ['researched', 'qualified', 'drafting', 'draft_ready', 'approved'].includes(item.status)).length,
+    drafts: items.filter((item) => item.status === 'draft_ready').length,
+    interested: asArray(leads).filter((lead) => lead.status === 'interested').length,
+    replies: asArray(replies).length,
+    failed: items.filter((item) => item.status === 'failed').length,
+  };
+  const activity = asArray(activities).map((item) => ({ ...item, lead: leadById.get(item.lead_id) || null }));
+  return {
+    campaign: asArray(campaigns)[0] || null,
+    queue: items,
+    unqueuedLeads: asArray(leads).filter((lead) => !queuedLeadIds.has(lead.id)),
+    drafts: items.filter((item) => item.draft).map((item) => ({ queueItem: item, draft: item.draft, lead: item.lead })),
+    replies: asArray(replies).map((reply) => ({ ...reply, lead: leadById.get(reply.lead_id) || null })),
+    activity,
+    stats,
+  };
+}
+
+export async function setCampaignPaused({ client, accountId, paused }) {
+  const { data: campaign, error } = await client
+    .from('lead_campaigns')
+    .update({ status: paused ? 'paused' : 'active', autopilot_enabled: !paused, updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('name', CAMPAIGN_NAME)
+    .select()
+    .single();
+  if (error) throw error;
+  const statuses = paused ? ['queued', 'needs_revision'] : ['paused'];
+  const nextStatus = paused ? 'paused' : 'queued';
+  const { error: queueError } = await client
+    .from('autopilot_queue_items')
+    .update({ status: nextStatus, stage: nextStatus, updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('campaign_id', campaign.id)
+    .in('status', statuses);
+  if (queueError) throw queueError;
+  return campaign;
+}
+
+export async function reviewAutopilotDraft({ client, accountId, queueItemId, action, userId }) {
+  const { data: item, error } = await client
+    .from('autopilot_queue_items')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('id', queueItemId)
+    .single();
+  if (error) throw error;
+  if (!item.draft_message_id) throw new Error('This queue item does not have a draft.');
+  if (action === 'approve' && item.status !== 'draft_ready') throw new Error('Only drafts awaiting approval can be approved.');
+  if (action === 'request_revision' && !['draft_ready', 'approved'].includes(item.status)) {
+    throw new Error('Only a pending or approved draft can be sent back for revision.');
+  }
+  if (action === 'approve') {
+    const { error: messageError } = await client
+      .from('lead_messages')
+      .update({ status: 'approved', approved_at: now(), approved_by: userId, updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', item.draft_message_id)
+      .eq('status', 'draft')
+      .select('id')
+      .single();
+    if (messageError) throw messageError;
+    const { error: queueError } = await client
+      .from('autopilot_queue_items')
+      .update({ status: 'approved', stage: 'approved', updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', item.id);
+    if (queueError) throw queueError;
+  } else if (action === 'request_revision') {
+    const { error: messageError } = await client
+      .from('lead_messages')
+      .update({ status: 'draft', approved_at: null, approved_by: null, updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', item.draft_message_id)
+      .in('status', ['draft', 'approved']);
+    if (messageError) throw messageError;
+    const { error: queueError } = await client
+      .from('autopilot_queue_items')
+      .update({ status: 'needs_revision', stage: 'draft', updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', item.id);
+    if (queueError) throw queueError;
+  } else {
+    throw new Error('Unsupported review action.');
+  }
+  await recordActivity(client, {
+    accountId,
+    leadId: item.lead_id,
+    type: action === 'approve' ? 'autopilot_draft_approved' : 'autopilot_revision_requested',
+    description: action === 'approve' ? 'Draft approved for a later controlled send.' : 'Draft sent back for revision.',
+    metadata: { queue_item_id: item.id, draft_message_id: item.draft_message_id },
+  });
+  return item;
+}
+
+export { CAMPAIGN_NAME, DEFAULT_INDUSTRIES, normalizeLead };
