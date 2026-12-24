@@ -6,14 +6,14 @@
 3. Click "Add user"
 4. Enter:
    - Email: james@minorcleaning.com
-   - Password: password123
-   - Confirm Password: password123
+   - Password: (a strong password of your choice)
+   - Confirm Password: (a strong password of your choice)
    - Role: authenticated
    - Email confirmed: ✅
 
 ## 🎯 Step 2: Test Authentication
 1. Go to: http://localhost:3000/login
-2. Login with: james@minorcleaning.com / password123
+2. Login with: your email / your password
 3. Should redirect to dashboard
 
 ## 🎯 Step 3: Test All Features

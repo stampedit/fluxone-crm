@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getLeads, updateLead } from '@/services/supabaseService';
+import { getLeads, getMessageRecords, updateLead } from '@/services/supabaseService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 import { useRouter } from 'next/navigation';
 
 export default function SchedulePage() {
   const [leads, setLeads] = useState([]);
+  const [scheduledMessages, setScheduledMessages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedLead, setSelectedLead] = useState(null);
@@ -20,40 +21,39 @@ export default function SchedulePage() {
   const [scheduleNotes, setScheduleNotes] = useState('');
   const router = useRouter();
 
-  useEffect(() => {
-    fetchLeads();
-    const onFocus = () => fetchLeads();
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onFocus);
-    return () => {
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onFocus);
-    };
-  }, []);
-
   const fetchLeads = async () => {
     try {
-      const result = await getLeads();
+      const [result, messages] = await Promise.all([
+        getLeads(),
+        getMessageRecords().catch((error) => {
+          console.error('Error fetching scheduled messages:', error);
+          return [];
+        }),
+      ]);
       // Handle both wrapped (safeSupabaseCall) and raw array results
       const leadsArray = result?.success !== undefined ? (result.data || []) : (Array.isArray(result) ? result : []);
-      // Merge in follow_up_date, schedule_notes, and status from localStorage (not all in Supabase schema)
-      const followUpDates = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      const scheduleNotesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-      const leadStatusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-      const leadsWithDates = leadsArray.map(l => ({
-        ...l,
-        status: leadStatusUpdates[l.id] || l.status || 'new',
-        follow_up_date: followUpDates[l.id] || l.follow_up_date || null,
-        schedule_notes: scheduleNotesMap[l.id] || l.schedule_notes || null,
-      }));
-      setLeads(leadsWithDates);
+      setLeads(leadsArray);
+      setScheduledMessages(Array.isArray(messages) ? messages.filter((message) => message.status === 'scheduled' && message.scheduled_for) : []);
     } catch (error) {
-      console.error('Error fetching leads:', error);
+      console.error('Error fetching schedule:', error);
       setLeads([]);
+      setScheduledMessages([]);
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => fetchLeads());
+    const onFocus = () => fetchLeads();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, []);
 
   const getScheduledLeads = () => {
     return leads.filter(l => {
@@ -68,6 +68,24 @@ export default function SchedulePage() {
       const leadDate = (l.follow_up_date || '').split('T')[0];
       return leadDate === dateStr;
     });
+  };
+
+  const getScheduledMessageEvents = () => scheduledMessages.map((message) => {
+    const lead = leads.find((item) => item.id === message.lead_id);
+    return {
+      ...message,
+      eventKind: 'message',
+      eventDate: message.scheduled_for,
+      business_name: lead?.business_name || lead?.businessName || message.recipient_email || 'Unassigned lead',
+    };
+  });
+
+  const getEventsForDate = (date) => {
+    const dateStr = date.toISOString().split('T')[0];
+    return [
+      ...getLeadsForDate(date).map((lead) => ({ ...lead, eventKind: 'meeting', eventDate: lead.follow_up_date })),
+      ...getScheduledMessageEvents().filter((message) => (message.scheduled_for || '').split('T')[0] === dateStr),
+    ];
   };
 
   const generateCalendarDays = () => {
@@ -111,38 +129,19 @@ export default function SchedulePage() {
     const dateTime = scheduleTime ? `${scheduleDate}T${scheduleTime}` : scheduleDate;
     const newStatus = scheduleType === 'meeting' ? 'meeting_booked' : 'walkthrough';
     
-    // Save to localStorage first (always works)
-    const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-    followUps[scheduleLead.id] = dateTime;
-    localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
-    
-    const notesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-    notesMap[scheduleLead.id] = scheduleNotes;
-    localStorage.setItem('lead_schedule_notes', JSON.stringify(notesMap));
-    
-    setLeads(leads.map(l => l.id === scheduleLead.id ? { 
-      ...l, 
-      status: newStatus, 
-      follow_up_date: dateTime,
-      schedule_notes: scheduleNotes 
-    } : l));
-    setShowScheduleModal(false);
-    
-    // Try to update status in Supabase (non-blocking)
+    const patch = { status: newStatus, follow_up_date: dateTime, schedule_notes: scheduleNotes };
     try {
-      await updateLead(scheduleLead.id, { status: newStatus });
-    } catch (error) {
-      console.error('Error updating lead status in Supabase:', error);
+      await updateLead(scheduleLead.id, patch);
+      setLeads(prev => prev.map(l => l.id === scheduleLead.id ? { ...l, ...patch } : l));
+      setShowScheduleModal(false);
+    } catch {
+      // DataErrorBanner shows the failure; the modal stays open.
     }
   };
 
   const handleCancelMeeting = async (leadId) => {
     try {
-      await updateLead(leadId, { status: 'contacted' });
-      // Remove follow_up_date from localStorage
-      const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      delete followUps[leadId];
-      localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
+      await updateLead(leadId, { status: 'contacted', follow_up_date: null });
       setLeads(leads.map(l => l.id === leadId ? { ...l, status: 'contacted', follow_up_date: null } : l));
       setShowDetails(false);
     } catch (error) {
@@ -161,8 +160,9 @@ export default function SchedulePage() {
     return date.getMonth() === currentDate.getMonth();
   };
 
-  const getEventType = (lead) => {
-    const status = (lead.status || 'new').toLowerCase();
+  const getEventType = (event) => {
+    if (event.eventKind === 'message') return 'message';
+    const status = (event.status || 'new').toLowerCase();
     if (status === 'walkthrough') return 'walkthrough';
     if (status === 'meeting_booked') return 'meeting';
     return 'follow-up';
@@ -171,13 +171,16 @@ export default function SchedulePage() {
   const getUpcomingMeetings = () => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    return getScheduledLeads()
-      .filter(l => new Date(l.follow_up_date) >= today)
-      .sort((a, b) => new Date(a.follow_up_date) - new Date(b.follow_up_date));
+    return [
+      ...getScheduledLeads().map((lead) => ({ ...lead, eventKind: 'meeting', eventDate: lead.follow_up_date })),
+      ...getScheduledMessageEvents(),
+    ]
+      .filter((event) => new Date(event.eventDate) >= today)
+      .sort((a, b) => new Date(a.eventDate) - new Date(b.eventDate));
   };
 
   const getTodaysMeetings = () => {
-    return getLeadsForDate(new Date());
+    return getEventsForDate(new Date());
   };
 
   const calendarDays = generateCalendarDays();
@@ -222,17 +225,18 @@ export default function SchedulePage() {
                     Today&apos;s Meetings ({todaysMeetings.length})
                   </h3>
                   <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                    {todaysMeetings.map(lead => (
+                    {todaysMeetings.map((event) => (
                       <div
-                        key={lead.id}
-                        onClick={() => { setSelectedLead(lead); setShowDetails(true); }}
-                        className={`calendar-event calendar-event-${getEventType(lead)}`}
+                        key={event.id}
+                        onClick={() => event.eventKind === 'message' ? router.push(`/messages${event.lead_id ? `?lead=${event.lead_id}` : ''}`) : (setSelectedLead(event), setShowDetails(true))}
+                        className={`calendar-event calendar-event-${getEventType(event)}`}
                         style={{ padding: '8px 12px', borderRadius: '8px', cursor: 'pointer' }}
                       >
-                        <strong>{lead.business_name || lead.businessName || 'Unknown'}</strong>
-                        {lead.follow_up_date && lead.follow_up_date.includes('T') && (
-                          <span> — {new Date(lead.follow_up_date).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>
+                        <strong>{event.business_name || event.businessName || 'Unknown'}</strong>
+                        {event.eventDate && String(event.eventDate).includes('T') && (
+                          <span> — {new Date(event.eventDate).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>
                         )}
+                        {event.eventKind === 'message' && <span> · Follow-up draft</span>}
                       </div>
                     ))}
                   </div>
@@ -256,23 +260,23 @@ export default function SchedulePage() {
                     <div key={day} className="calendar-header-cell">{day}</div>
                   ))}
                   {calendarDays.map((date, i) => {
-                    const dayLeads = getLeadsForDate(date);
+                    const dayEvents = getEventsForDate(date);
                     return (
                       <div
                         key={i}
                         className={`calendar-cell ${!isSameMonth(date) ? 'other-month' : ''} ${isToday(date) ? 'today' : ''}`}
                       >
                         <div className="calendar-day-number">{date.getDate()}</div>
-                        {dayLeads.map(lead => (
+                        {dayEvents.map((event) => (
                           <div
-                            key={lead.id}
-                            onClick={() => { setSelectedLead(lead); setShowDetails(true); }}
-                            className={`calendar-event calendar-event-${getEventType(lead)}`}
+                            key={`${event.eventKind}-${event.id}`}
+                            onClick={() => event.eventKind === 'message' ? router.push(`/messages${event.lead_id ? `?lead=${event.lead_id}` : ''}`) : (setSelectedLead(event), setShowDetails(true))}
+                            className={`calendar-event calendar-event-${getEventType(event)}`}
                           >
-                            {lead.follow_up_date && lead.follow_up_date.includes('T') && (
-                              <span>{new Date(lead.follow_up_date).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} </span>
+                            {event.eventDate && String(event.eventDate).includes('T') && (
+                              <span>{new Date(event.eventDate).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} </span>
                             )}
-                            {lead.business_name || lead.businessName || 'Unknown'}
+                            {event.eventKind === 'message' ? `Follow-up: ${event.business_name}` : (event.business_name || event.businessName || 'Unknown')}
                           </div>
                         ))}
                       </div>
@@ -285,7 +289,7 @@ export default function SchedulePage() {
             {/* List View (Mobile + Upcoming) */}
             <div className="card">
               <div className="card-body">
-                <h3 style={{ fontSize: '18px', fontWeight: '700', marginBottom: '16px' }}>Upcoming Meetings & Walkthroughs</h3>
+                <h3 style={{ fontSize: '18px', fontWeight: '700', marginBottom: '16px' }}>Upcoming Meetings, Walkthroughs & Follow-ups</h3>
                 {upcomingMeetings.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
                     <div style={{ fontSize: '48px', marginBottom: '12px' }}>📅</div>
@@ -296,32 +300,33 @@ export default function SchedulePage() {
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {upcomingMeetings.map(lead => {
-                      const eventType = getEventType(lead);
-                      const eventDate = new Date(lead.follow_up_date);
+                    {upcomingMeetings.map((event) => {
+                      const eventType = getEventType(event);
+                      const eventDate = new Date(event.eventDate);
                       return (
                         <div
-                          key={lead.id}
-                          onClick={() => { setSelectedLead(lead); setShowDetails(true); }}
+                          key={`${event.eventKind}-${event.id}`}
+                          onClick={() => event.eventKind === 'message' ? router.push(`/messages${event.lead_id ? `?lead=${event.lead_id}` : ''}`) : (setSelectedLead(event), setShowDetails(true))}
                           className="card"
-                          style={{ cursor: 'pointer', borderLeft: `4px solid ${eventType === 'meeting' ? 'var(--info)' : 'var(--warning)'}` }}
+                          style={{ cursor: 'pointer', borderLeft: `4px solid ${eventType === 'message' ? 'var(--primary)' : eventType === 'meeting' ? 'var(--info)' : 'var(--warning)'}` }}
                         >
                           <div className="card-body" style={{ padding: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                             <div>
                               <h4 style={{ fontSize: '15px', fontWeight: '600', margin: '0 0 4px 0' }}>
-                                {lead.business_name || lead.businessName || 'Unknown'}
+                                {event.eventKind === 'message' ? event.subject || 'Message follow-up' : (event.business_name || event.businessName || 'Unknown')}
                               </h4>
                               <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '0' }}>
                                 📅 {eventDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-                                {lead.follow_up_date.includes('T') && (
+                                {String(event.eventDate).includes('T') && (
                                   <span> at {eventDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>
                                 )}
                               </p>
-                              {lead.phone && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>📞 {lead.phone}</p>}
-                              {lead.address && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>📍 {lead.address}</p>}
+                              {event.eventKind === 'message' && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>For {event.business_name}</p>}
+                              {event.phone && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>📞 {event.phone}</p>}
+                              {event.address && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>📍 {event.address}</p>}
                             </div>
-                            <span className={`badge ${eventType === 'meeting' ? 'badge-blue' : 'badge-yellow'}`}>
-                              {eventType === 'meeting' ? 'Meeting' : 'Walkthrough'}
+                            <span className={`badge ${eventType === 'message' ? 'badge-danger' : eventType === 'meeting' ? 'badge-blue' : 'badge-yellow'}`}>
+                              {eventType === 'message' ? 'Follow-up draft' : eventType === 'meeting' ? 'Meeting' : 'Walkthrough'}
                             </span>
                           </div>
                         </div>

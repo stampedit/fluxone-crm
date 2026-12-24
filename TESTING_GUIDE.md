@@ -8,7 +8,7 @@
 3. **Check Console:** Press F12 → Console tab (should be clean)
 
 ### 🔐 Step 2: Authentication Test
-1. **Login Credentials:** james@minorcleaning.com / password123
+1. **Login Credentials:** your email / your password
 2. **Expected:** Successful login and redirect to dashboard
 3. **Check Console:** No authentication errors
 

@@ -1,0 +1,55 @@
+name: FluxOne Verification
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: fluxone-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-and-unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npm run lint
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  supabase-integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Start isolated local Supabase
+        run: npx supabase start
+      - name: Apply all migrations from scratch
+        run: npx supabase db reset
+      - name: Run database, RLS, API, and mock-provider tests
+        run: npx vitest run tests/unit tests/integration
+      - name: Install Chromium for browser verification
+        run: npx playwright install --with-deps chromium
+      - name: Run browser verification
+        run: npm run test:browser
+      - name: Upload browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxone-browser-screenshots
+          path: test-results/**/screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Stop local Supabase
+        if: always()
+        run: npx supabase stop --no-backup

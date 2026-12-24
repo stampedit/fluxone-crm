@@ -1,23 +1,27 @@
 import { NextResponse } from 'next/server';
+import { requireMember } from '@/lib/server/auth';
 
 export async function GET(request) {
+  const auth = await requireMember(request, { roles: ['admin', 'operator'] });
+  if (auth.response) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const placeId = searchParams.get('place_id');
 
-    if (!placeId) {
+    if (!placeId || !/^[A-Za-z0-9_-]{1,512}$/.test(placeId)) {
       return NextResponse.json(
-        { error: 'place_id parameter is required' },
+        { error: 'A valid place_id parameter is required' },
         { status: 400 }
       );
     }
 
-    const apiKey = process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY;
+    const apiKey = process.env.GOOGLE_PLACES_API_KEY;
 
-    if (!apiKey || apiKey === 'your_google_api_key_here') {
+    if (!apiKey || apiKey === 'your_google_places_api_key') {
       return NextResponse.json(
-        { error: 'Google Places API key not configured' },
-        { status: 500 }
+        { error: 'Google Places API key not configured', code: 'not_configured' },
+        { status: 503 }
       );
     }
 
@@ -42,7 +46,7 @@ export async function GET(request) {
       'plus_code',
     ].join(',');
 
-    const detailsUrl = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${placeId}&fields=${fields}&key=${apiKey}`;
+    const detailsUrl = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${encodeURIComponent(placeId)}&fields=${fields}&key=${encodeURIComponent(apiKey)}`;
 
     const response = await fetch(detailsUrl);
     const data = await response.json();
@@ -106,9 +110,9 @@ export async function GET(request) {
 
     return NextResponse.json({ status: 'OK', result: enriched });
   } catch (error) {
-    console.error('Google Places Details API error:', error);
+    console.error('Google Places Details API error:', error.message);
     return NextResponse.json(
-      { error: 'Failed to fetch place details', message: error.message },
+      { error: 'Failed to fetch place details' },
       { status: 500 }
     );
   }

@@ -18,14 +18,11 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
 
-    console.log('=== LOGIN ATTEMPT ===');
-    console.log('Email:', formData.email);
-    console.log('Password provided:', formData.password ? 'Yes' : 'No');
 
     try {
       console.log('Calling login function...');
       const user = await login(formData.email, formData.password);
-      console.log('Login successful:', user);
+      console.log('Login successful');
       
       // Redirect based on role and onboarding status
       if (user.role === 'employee' && !user.onboardingComplete) {
@@ -154,21 +151,6 @@ export default function LoginPage() {
               </button>
             </div>
           </form>
-
-          {/* Business Account */}
-          <div className="business-account" style={{ marginTop: '24px', padding: '16px', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border)' }}>
-            <h3 style={{ fontSize: '14px', fontWeight: '600', color: 'var(--text-primary)', margin: '0 0 12px 0', textAlign: 'center' }}>
-              Business Account
-            </h3>
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
-              <div style={{ marginBottom: '8px' }}>
-                <strong>Owner:</strong> james@minorcleaning.com / password123
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center' }}>
-                Minor Cleaning Service
-              </div>
-            </div>
-          </div>
 
           {/* Register Link */}
           <div style={{ textAlign: 'center', marginTop: '24px' }}>

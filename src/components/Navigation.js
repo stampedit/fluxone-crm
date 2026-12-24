@@ -6,19 +6,20 @@ import { getCurrentUser, logout, hasPermission, canAccessPage } from '@/services
 
 export default function Navigation() {
   const [user, setUser] = useState(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
-    const currentUser = getCurrentUser();
-    setUser(currentUser);
+    const frame = window.requestAnimationFrame(() => setUser(getCurrentUser()));
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('currentUser');
+  const handleLogout = async () => {
+    await logout();
     localStorage.removeItem('authToken');
     sessionStorage.clear();
-    window.location.href = '/login';
+    router.push('/login');
   };
 
   const isActive = (path) => pathname === path;
@@ -28,11 +29,12 @@ export default function Navigation() {
     if (!user) return [];
     
     const baseItems = [
-      { path: '/', label: 'Dashboard', icon: 'dashboard', permission: 'dashboard.view' }
+      { path: '/', label: 'Overview', icon: 'dashboard', permission: 'dashboard.view' }
     ];
 
     if (hasPermission('leads.view')) {
       baseItems.push({ path: '/lead-finder', label: 'Lead Finder', icon: 'search', permission: 'leads.view' });
+      baseItems.push({ path: '/autopilot', label: 'Autopilot', icon: 'autopilot', permission: 'leads.view' });
       baseItems.push({ path: '/pipeline', label: 'Pipeline', icon: 'pipeline', permission: 'leads.view' });
     }
     
@@ -133,6 +135,24 @@ export default function Navigation() {
           <rect x="17" y="3" width="5" height="8" rx="1"/>
         </svg>
       ),
+      autopilot: (
+        <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <path d="M12 2v4"/>
+          <path d="M12 18v4"/>
+          <path d="M4.93 4.93l2.83 2.83"/>
+          <path d="M16.24 16.24l2.83 2.83"/>
+          <path d="M2 12h4"/>
+          <path d="M18 12h4"/>
+          <circle cx="12" cy="12" r="4"/>
+        </svg>
+      ),
+      menu: (
+        <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <line x1="4" y1="7" x2="20" y2="7"/>
+          <line x1="4" y1="12" x2="20" y2="12"/>
+          <line x1="4" y1="17" x2="20" y2="17"/>
+        </svg>
+      ),
       logout: (
         <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
           <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -146,6 +166,7 @@ export default function Navigation() {
 
   const handleNavigation = (path) => {
     if (canAccessPage(path)) {
+      setMobileMenuOpen(false);
       router.push(path);
     }
   };
@@ -276,6 +297,59 @@ export default function Navigation() {
           </button>
         </div>
       </aside>
+
+      {/* Mobile bottom navigation */}
+      <nav className="mobile-nav" aria-label="Mobile navigation">
+        {[
+          { path: '/', label: 'Overview', icon: 'dashboard' },
+          { path: '/lead-finder', label: 'Leads', icon: 'search' },
+          { path: '/autopilot', label: 'Autopilot', icon: 'autopilot' },
+          { path: '/messages', label: 'Messages', icon: 'message' },
+        ].filter((item) => navItems.some((navItem) => navItem.path === item.path)).map((item) => (
+          <button
+            key={item.path}
+            type="button"
+            className={`mobile-nav-item ${isActive(item.path) ? 'active' : ''}`}
+            onClick={() => handleNavigation(item.path)}
+          >
+            {getIcon(item.icon)}
+            <span>{item.label}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`mobile-nav-item ${mobileMenuOpen ? 'active' : ''}`}
+          onClick={() => setMobileMenuOpen((open) => !open)}
+          aria-expanded={mobileMenuOpen}
+        >
+          {getIcon('menu')}
+          <span>More</span>
+        </button>
+      </nav>
+
+      {mobileMenuOpen && (
+        <div className="mobile-more-panel">
+          <div className="mobile-more-header">
+            <strong>FluxOne</strong>
+            <button type="button" onClick={() => setMobileMenuOpen(false)}>Close</button>
+          </div>
+          {navItems.filter((item) => !['/', '/lead-finder', '/autopilot', '/messages'].includes(item.path)).map((item) => (
+            <button key={item.path} type="button" className="mobile-more-item" onClick={() => handleNavigation(item.path)}>
+              {getIcon(item.icon)}
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <button type="button" className="mobile-more-item" onClick={() => handleNavigation('/integrations')}>
+            {getIcon('settings')}
+            <span>Integrations</span>
+          </button>
+          <button type="button" className="mobile-more-item mobile-logout" onClick={handleLogout}>
+            {getIcon('logout')}
+            <span>Logout</span>
+          </button>
+        </div>
+      )}
+
     </>
   );
 }

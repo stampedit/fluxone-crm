@@ -13,32 +13,11 @@ export default function Dashboard() {
   const router = useRouter();
   const user = getCurrentUser();
 
-  useEffect(() => {
-    fetchDashboardData();
-    const onFocus = () => fetchDashboardData();
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onFocus);
-    return () => {
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onFocus);
-    };
-  }, []);
-
   const fetchDashboardData = async () => {
     try {
       const result = await getSupabaseLeads();
       const leadsArray = result?.success !== undefined ? (result.data || []) : (Array.isArray(result) ? result : []);
-      // Merge localStorage status updates, follow-up dates, and schedule notes
-      const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-      const followUpDates = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      const scheduleNotesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-      const mergedLeads = leadsArray.map(l => ({
-        ...l,
-        status: statusUpdates[l.id] || l.status || 'new',
-        follow_up_date: followUpDates[l.id] || l.follow_up_date || null,
-        schedule_notes: scheduleNotesMap[l.id] || l.schedule_notes || null,
-      }));
-      setLeads(mergedLeads);
+      setLeads(leadsArray);
     } catch (error) {
       console.warn('Dashboard warning:', error.message);
       setLeads([]);
@@ -46,6 +25,18 @@ export default function Dashboard() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => fetchDashboardData());
+    const onFocus = () => fetchDashboardData();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, []);
 
   const getStageCount = (stageId) => {
     return leads.filter(l => (l.status || 'new').toLowerCase() === stageId).length;
@@ -108,13 +99,13 @@ export default function Dashboard() {
 
   const { weekStart, weekEnd } = getWeekRange();
   const weeklyNewLeads = leads.filter(l => {
-    const created = new Date(l.created_at || Date.now());
+    const created = new Date(l.created_at || 0);
     return created >= weekStart && created <= weekEnd;
   }).length;
   const weeklyWon = leads.filter(l => {
     const status = (l.status || 'new').toLowerCase();
     if (status !== 'won') return false;
-    const created = new Date(l.created_at || Date.now());
+    const created = new Date(l.created_at || 0);
     return created >= weekStart && created <= weekEnd;
   }).length;
   const weeklyConversion = weeklyNewLeads > 0 ? ((weeklyWon / weeklyNewLeads) * 100).toFixed(0) : 0;

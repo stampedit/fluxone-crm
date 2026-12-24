@@ -95,7 +95,7 @@ VALUES (
 ### **2.3 Set User Password**
 1. Go to **Authentication** → **Users** in Supabase
 2. Find your user (james@minorcleaning.com)
-3. Click "Reset Password" and set it to: `password123`
+3. Click "Reset Password" and set it to: a strong password of your choice
 
 ---
 
@@ -155,7 +155,7 @@ NEXT_PUBLIC_HUNTER_API_KEY=your-hunter-api-key
 ### **Today (30 minutes):**
 1. **Run SQL scripts** in Supabase SQL Editor
 2. **Create your user account** with the SQL provided
-3. **Test login** with james@minorcleaning.com / password123
+3. **Test login** with your email / your password
 
 ### **This Week (1-2 hours):**
 1. **Replace authService.js** with new Supabase auth

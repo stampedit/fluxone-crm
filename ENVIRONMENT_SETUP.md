@@ -108,7 +108,7 @@ console.log('Hunter API Key:', process.env.NEXT_PUBLIC_HUNTER_API_KEY ? 'Present
 - **Error:** "new row violates row-level security policy"
   - **Solution:** Run `FIXED_RLS_POLICIES.sql` in Supabase
 - **Error:** "No current user found"
-  - **Solution:** Login with james@minorcleaning.com / password123
+  - **Solution:** Login with your email / your password
 
 #### **Environment Issues**
 - **Error:** "Environment variable not found"
