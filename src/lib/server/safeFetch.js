@@ -39,7 +39,7 @@ export function isBlockedAddress(address) {
   return true;
 }
 
-export function validateUrl(input) {
+function validateCandidateUrl(input, { isBlocked, allowAnyPort }) {
   let url;
   try {
     url = new URL(input);
@@ -48,11 +48,15 @@ export function validateUrl(input) {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new UnsafeUrlError('Only http and https URLs are allowed');
   if (url.username || url.password) throw new UnsafeUrlError('URLs with credentials are not allowed');
-  if (url.port && url.port !== '80' && url.port !== '443') throw new UnsafeUrlError('Only ports 80 and 443 are allowed');
+  if (!allowAnyPort && url.port && url.port !== '80' && url.port !== '443') throw new UnsafeUrlError('Only ports 80 and 443 are allowed');
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (BLOCKED_HOSTNAMES.some((re) => re.test(host))) throw new UnsafeUrlError('Destination is not allowed');
-  if (net.isIP(host) && isBlockedAddress(host)) throw new UnsafeUrlError('Destination is not allowed');
+  if (net.isIP(host) && isBlocked(host)) throw new UnsafeUrlError('Destination is not allowed');
   return url;
+}
+
+export function validateUrl(input) {
+  return validateCandidateUrl(input, { isBlocked: isBlockedAddress, allowAnyPort: false });
 }
 
 export function createSafeFetch({ isBlocked = isBlockedAddress, resolve = dns.lookup, allowAnyPort = false } = {}) {
@@ -104,8 +108,7 @@ export function createSafeFetch({ isBlocked = isBlockedAddress, resolve = dns.lo
     });
 
   return async function safeFetch(input, { headers = {}, timeoutMs = 8000, maxBytes = 1024 * 1024, maxRedirects = 3 } = {}) {
-    let url = allowAnyPort ? new URL(input) : validateUrl(input);
-    if (allowAnyPort && url.protocol !== 'http:' && url.protocol !== 'https:') throw new UnsafeUrlError('Only http and https URLs are allowed');
+    let url = validateCandidateUrl(input, { isBlocked, allowAnyPort });
     const deadline = Date.now() + timeoutMs;
     for (let hop = 0; hop <= maxRedirects; hop++) {
       const remaining = deadline - Date.now();
@@ -115,7 +118,7 @@ export function createSafeFetch({ isBlocked = isBlockedAddress, resolve = dns.lo
         return { url: url.toString(), status: res.status, ok: res.status >= 200 && res.status < 300, headers: res.headers, text: res.body, truncated: res.truncated };
       }
       const next = new URL(res.location, url);
-      url = allowAnyPort ? next : validateUrl(next.toString());
+      url = validateCandidateUrl(next.toString(), { isBlocked, allowAnyPort });
     }
     throw new UnsafeUrlError('Too many redirects');
   };
