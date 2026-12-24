@@ -1,7 +1,7 @@
 // Role → permission lists used for UI gating. Real enforcement is RLS + server checks.
 export const ROLES = {
   ADMIN: 'admin',
-  OPERATOR: 'operator', 
+  OPERATOR: 'operator',
   EMPLOYEE: 'employee'
 };
 
@@ -19,7 +19,7 @@ export const PERMISSIONS = {
     'reports.view', 'reports.export',
     'system.admin'
   ],
-  
+
   // Operator permissions (limited admin access)
   OPERATOR: [
     'dashboard.view',
@@ -31,7 +31,7 @@ export const PERMISSIONS = {
     'emails.view', 'emails.send',
     'reports.view'
   ],
-  
+
   // Employee permissions (basic access)
   EMPLOYEE: [
     'dashboard.view',
