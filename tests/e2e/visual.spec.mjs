@@ -11,22 +11,22 @@ const signIn = async (page) => {
 };
 
 const screens = [
-  ['overview', '/'],
-  ['lead-finder', '/lead-finder'],
-  ['messages-composer', '/messages'],
-  ['integrations', '/integrations'],
-  ['pipeline', '/pipeline'],
-  ['schedule', '/schedule'],
-  ['autopilot', '/autopilot'],
+  ['overview', '/', 'CRM Dashboard'],
+  ['lead-finder', '/lead-finder', 'Lead Finder'],
+  ['messages-composer', '/messages', 'Messages'],
+  ['integrations', '/integrations', 'Integrations'],
+  ['pipeline', '/pipeline', 'Lead Pipeline'],
+  ['schedule', '/schedule', 'Schedule'],
+  ['autopilot', '/autopilot', 'Autopilot'],
 ];
 
 test('captures the approved FluxOne screens on desktop and mobile', async ({ page }, testInfo) => {
   await signIn(page);
   const screenshotDirectory = testInfo.outputPath('screenshots');
 
-  for (const [name, route] of screens) {
+  for (const [name, route, heading] of screens) {
     await page.goto(route);
-    await expect(page.locator('.page-title')).toBeVisible();
+    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
     await page.screenshot({ path: path.join(screenshotDirectory, `${testInfo.project.name}-${name}.png`), fullPage: true });
   }
 
