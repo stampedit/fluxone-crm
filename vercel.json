@@ -5,5 +5,12 @@
       "integration/**": false,
       "integration/fluxone-v2-phase-b": true
     }
+  },
+  "schedules": {
+    "fluxone-controlled-outreach-worker": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/outreach/worker",
+      "requestMethod": "POST"
+    }
   }
 }
