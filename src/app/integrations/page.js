@@ -24,6 +24,8 @@ export default function IntegrationsPage() {
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [testRecipient, setTestRecipient] = useState('');
+  const [preparingTest, setPreparingTest] = useState(false);
   const user = getCurrentUser();
   const isAdmin = user?.role === 'admin';
 
@@ -79,6 +81,25 @@ export default function IntegrationsPage() {
       setNotice({ type: 'error', text: error.message });
     } finally {
       setWorking(false);
+    }
+  };
+
+  const prepareControlledTest = async () => {
+    setPreparingTest(true);
+    setNotice(null);
+    try {
+      const response = await authFetch('/api/outreach/test-message/prepare', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ recipientEmail: testRecipient }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'The controlled test draft could not be prepared.');
+      setNotice({ type: 'success', text: `${data.alreadyExists ? 'Existing controlled test draft found.' : 'Controlled test draft prepared.'} Review and approve it in Autopilot before sending.` });
+    } catch (error) {
+      setNotice({ type: 'error', text: error.message });
+    } finally {
+      setPreparingTest(false);
     }
   };
 
@@ -170,6 +191,26 @@ export default function IntegrationsPage() {
                     </div>
                   </>
                 )}
+              </div>
+            </div>
+
+            <div className="card integration-setup-card">
+              <div className="card-body">
+                <h2>Controlled mailbox verification</h2>
+                <p className="integration-muted">Prepare one draft addressed only to an owner-controlled recipient listed in the server allowlist. This does not send email.</p>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' }}>
+                  <input
+                    type="email"
+                    className="form-input"
+                    style={{ flex: '1 1 240px' }}
+                    placeholder="you@example.com"
+                    value={testRecipient}
+                    onChange={(event) => setTestRecipient(event.target.value)}
+                  />
+                  <button type="button" className="btn btn-secondary" onClick={prepareControlledTest} disabled={!isAdmin || preparingTest || !status?.connected || !testRecipient.trim()}>
+                    {preparingTest ? 'Preparing...' : 'Prepare test draft'}
+                  </button>
+                </div>
               </div>
             </div>
 

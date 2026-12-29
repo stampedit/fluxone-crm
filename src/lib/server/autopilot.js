@@ -365,6 +365,11 @@ export async function getAutopilotState({ client, accountId }) {
   const campaign = asArray(campaigns)[0] || null;
   const today = new Date().toDateString();
   const followUps = asArray(messages).filter((message) => message.parent_message_id && ['scheduled', 'draft', 'approved'].includes(message.status));
+  const queueDraftIds = new Set(asArray(queue).map((item) => item.draft_message_id).filter(Boolean));
+  const standalonePendingDrafts = asArray(messages).filter((message) => !message.parent_message_id
+    && !queueDraftIds.has(message.id)
+    && message.direction !== 'inbound'
+    && ['scheduled', 'draft'].includes(message.status));
   const stats = {
     queued: items.filter((item) => ['queued', 'researching', 'drafting', 'needs_revision'].includes(item.status)).length,
     researched: items.filter((item) => ['researched', 'qualified', 'drafting', 'draft_ready', 'approved'].includes(item.status)).length,
@@ -375,6 +380,7 @@ export async function getAutopilotState({ client, accountId }) {
     replies: asArray(replies).length,
     failed: items.filter((item) => item.status === 'failed').length,
     followUps: followUps.length,
+    stuckSending: asArray(messages).filter((message) => message.status === 'sending' && message.provider_attempted_at && Date.now() - new Date(message.provider_attempted_at).getTime() > 15 * 60 * 1000).length,
     sentToday: asArray(messages).filter((message) => message.provider_accepted_at && new Date(message.provider_accepted_at).toDateString() === today).length,
     sendingLimit: campaign?.daily_send_limit || 10,
   };
@@ -389,6 +395,7 @@ export async function getAutopilotState({ client, accountId }) {
     drafts: [
       ...items.filter((item) => item.draft).map((item) => ({ queueItem: item, draft: item.draft, lead: item.lead })),
       ...followUps.map((message) => ({ queueItem: null, draft: message, lead: leadById.get(message.lead_id) || null })),
+      ...standalonePendingDrafts.map((message) => ({ queueItem: null, draft: message, lead: leadById.get(message.lead_id) || null })),
     ],
     replies: asArray(replies).map((reply) => ({ ...reply, lead: leadById.get(reply.lead_id) || null })),
     followUps,

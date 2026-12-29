@@ -113,11 +113,11 @@ export default function AutopilotPage() {
   const prepareFollowUps = () => runAction('/api/outreach/follow-ups/prepare', { limit: 10 }, 'Due follow-ups were prepared for approval.');
   const togglePause = () => runAction('/api/autopilot/control', { action: campaignPaused ? 'resume' : 'pause' }, campaignPaused ? 'Autopilot resumed.' : 'Autopilot paused.');
   const reviewDraft = (queueItemId, action) => runAction('/api/autopilot/approvals', { queueItemId, action }, action === 'approve' ? 'Draft approved for later controlled sending.' : 'Draft sent back for revision.');
-  const approveFollowUp = async (messageId) => {
+  const approveStandaloneDraft = async (messageId) => {
     setWorking(true);
     try {
       await updateMessageRecord(messageId, { status: 'approved', approved_at: new Date().toISOString() });
-      setNotice({ type: 'success', text: 'Follow-up approved for the controlled send queue.' });
+      setNotice({ type: 'success', text: 'Draft approved for the controlled send queue.' });
       await loadState();
     } catch (error) {
       setNotice({ type: 'error', text: error.message || 'Could not approve the follow-up.' });
@@ -144,6 +144,7 @@ export default function AutopilotPage() {
             <div className="autopilot-detail"><span>Mode</span><strong>Manual lead selection → human draft approval</strong></div>
             <div className="autopilot-detail"><span>Daily new-email limit</span><strong>{state?.stats?.sentToday || 0}/{state?.stats?.sendingLimit || dailySendLimit} used</strong></div>
             <div className="autopilot-detail"><span>Pending approvals</span><strong>{state?.stats?.pendingApprovals || 0}</strong></div>
+            <div className="autopilot-detail"><span>Stuck sending records</span><strong>{state?.stats?.stuckSending || 0}</strong></div>
             <div className="autopilot-detail"><span>Sending</span><strong>Allowlisted controlled tests only until live sending is activated</strong></div>
             <div className="autopilot-actions">
               <button className="btn btn-secondary" onClick={togglePause} disabled={working || !state?.campaign}>{campaignPaused ? 'Resume' : 'Pause'}</button>
@@ -240,7 +241,7 @@ export default function AutopilotPage() {
               </>
             )}
             {!queueItem && ['draft', 'scheduled'].includes(draft.status) && (
-              <button className="btn btn-primary" onClick={() => approveFollowUp(draft.id)} disabled={working}>Approve follow-up</button>
+              <button className="btn btn-primary" onClick={() => approveStandaloneDraft(draft.id)} disabled={working}>{draft.parent_message_id ? 'Approve follow-up' : 'Approve draft'}</button>
             )}
             {(queueItem?.status === 'approved' || draft.status === 'approved') && <span className="autopilot-empty">Approved for the controlled send queue. Live prospect sending remains disabled until explicitly activated.</span>}
           </div>

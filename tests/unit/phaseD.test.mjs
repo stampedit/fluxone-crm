@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { classifyReply } from '@/lib/server/replySync';
 import { addBusinessDays } from '@/lib/server/followUps';
+import { controlledTestPdfBase64 } from '@/lib/server/controlledTestMessage';
+import { validateAttachments } from '@/lib/server/attachmentValidation';
 
 describe('reply classification', () => {
   it.each([
@@ -15,6 +17,16 @@ describe('reply classification', () => {
     ['needs_human_review', { subject: 'Re: cleaning', bodyPreview: 'Interesting timing; I will discuss internally.' }],
   ])('classifies %s', (expected, message) => {
     expect(classifyReply(message)).toBe(expected);
+  });
+});
+
+describe('controlled mailbox test attachment', () => {
+  it('generates a small valid PDF attachment accepted by validation', () => {
+    const content = controlledTestPdfBase64();
+    const pdf = Buffer.from(content, 'base64');
+    expect(pdf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(pdf.includes(Buffer.from('%%EOF'))).toBe(true);
+    expect(() => validateAttachments([{ filename: 'fluxone-controlled-test.pdf', contentType: 'application/pdf', content, size: pdf.length }])).not.toThrow();
   });
 });
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { admin, createAccount, createUser } from '../helpers/supabase.mjs';
 import { prepareDueFollowUps } from '@/lib/server/followUps';
+import { prepareControlledTestMessage } from '@/lib/server/controlledTestMessage';
 
 let accountA, accountB, userA, userB, leadA, campaignA;
 
@@ -265,6 +266,55 @@ describe('Phase D replies and controlled follow-ups', () => {
     expect(followUp.status).toBe('scheduled');
     expect(followUp.requires_approval).toBe(true);
     expect(followUp.parent_message_id).toBe(original.id);
+  });
+
+  it('prepares exactly one allowlisted controlled test draft with a persisted PDF', async () => {
+    const recipient = `owner-${randomUUID()}@controlled.test`;
+    process.env.OUTREACH_APPROVED_TEST_RECIPIENTS = recipient;
+    try {
+      const mailbox = await admin().from('mailbox_connections').insert({
+        account_id: accountA.id,
+        provider: 'microsoft',
+        email: 'sender@controlled.test',
+        status: 'connected',
+        access_token_encrypted: 'v1.test-access-ciphertext',
+        refresh_token_encrypted: 'v1.test-refresh-ciphertext',
+      }).select().single();
+      expect(mailbox.error).toBeNull();
+
+      const prepared = await prepareControlledTestMessage({ accountId: accountA.id, userId: userA.id, recipientEmail: recipient });
+      expect(prepared.alreadyExists).toBe(false);
+      expect(prepared.message.status).toBe('draft');
+      expect(prepared.message.recipient_email).toBe(recipient);
+      expect(prepared.message.sender_email).toBe('sender@controlled.test');
+
+      const attachment = await admin().from('message_attachments')
+        .select('filename,content_type,size_bytes,content_base64')
+        .eq('message_id', prepared.message.id)
+        .single();
+      expect(attachment.error).toBeNull();
+      expect(attachment.data.filename).toBe('fluxone-controlled-test.pdf');
+      expect(Buffer.from(attachment.data.content_base64, 'base64').subarray(0, 5).toString('ascii')).toBe('%PDF-');
+
+      const duplicate = await prepareControlledTestMessage({ accountId: accountA.id, userId: userA.id, recipientEmail: recipient });
+      expect(duplicate.alreadyExists).toBe(true);
+      expect(duplicate.message.id).toBe(prepared.message.id);
+    } finally {
+      delete process.env.OUTREACH_APPROVED_TEST_RECIPIENTS;
+    }
+  });
+
+  it('refuses to prepare a controlled test for a non-allowlisted recipient', async () => {
+    process.env.OUTREACH_APPROVED_TEST_RECIPIENTS = `owner-${randomUUID()}@controlled.test`;
+    try {
+      await expect(prepareControlledTestMessage({
+        accountId: accountA.id,
+        userId: userA.id,
+        recipientEmail: `not-allowed-${randomUUID()}@controlled.test`,
+      })).rejects.toMatchObject({ code: 'recipient_not_allowlisted' });
+    } finally {
+      delete process.env.OUTREACH_APPROVED_TEST_RECIPIENTS;
+    }
   });
 
   it('does not prepare a follow-up when a relevant reply exists', async () => {
