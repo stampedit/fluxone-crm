@@ -4,6 +4,7 @@ import { useMemo, useState, useEffect } from 'react';
 import AuthGuard from '@/components/AuthGuard';
 import Navigation from '@/components/Navigation';
 import { authFetch } from '@/lib/apiClient';
+import { updateMessageRecord } from '@/services/supabaseService';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -72,6 +73,9 @@ export default function AutopilotPage() {
   const campaignPaused = state?.campaign?.status === 'paused' || state?.campaign?.autopilot_enabled === false;
   const actionable = queueItems.filter((item) => ['queued', 'needs_revision'].includes(item.status)).length;
   const attention = queueItems.filter((item) => ['failed', 'needs_revision'].includes(item.status));
+  const attentionReplies = (state?.replies || []).filter((reply) => reply.requires_attention && reply.disposition === 'open');
+  const upcomingFollowUps = state?.followUps || [];
+  const approvedCount = state?.stats?.approvedForSending || 0;
 
   const toggleLead = (id) => setSelectedLeadIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const toggleIndustry = (id) => setTargetIndustries((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
@@ -104,8 +108,23 @@ export default function AutopilotPage() {
     campaign: { serviceArea, targetIndustries, dailySendLimit },
   }, `${selectedLeadIds.length} lead${selectedLeadIds.length === 1 ? '' : 's'} assigned to Autopilot.`);
   const processQueue = () => runAction('/api/autopilot/process', { limit: 3 }, 'Autopilot processed the next queue batch.');
+  const processSendQueue = () => runAction('/api/outreach/send-queue', { limit: 1 }, 'Approved send queue processed.');
+  const syncReplies = () => runAction('/api/integrations/microsoft/replies/sync', { limit: 25 }, 'Mailbox replies synchronized.');
+  const prepareFollowUps = () => runAction('/api/outreach/follow-ups/prepare', { limit: 10 }, 'Due follow-ups were prepared for approval.');
   const togglePause = () => runAction('/api/autopilot/control', { action: campaignPaused ? 'resume' : 'pause' }, campaignPaused ? 'Autopilot resumed.' : 'Autopilot paused.');
   const reviewDraft = (queueItemId, action) => runAction('/api/autopilot/approvals', { queueItemId, action }, action === 'approve' ? 'Draft approved for later controlled sending.' : 'Draft sent back for revision.');
+  const approveFollowUp = async (messageId) => {
+    setWorking(true);
+    try {
+      await updateMessageRecord(messageId, { status: 'approved', approved_at: new Date().toISOString() });
+      setNotice({ type: 'success', text: 'Follow-up approved for the controlled send queue.' });
+      await loadState();
+    } catch (error) {
+      setNotice({ type: 'error', text: error.message || 'Could not approve the follow-up.' });
+    } finally {
+      setWorking(false);
+    }
+  };
 
   const renderOverview = () => (
     <>
@@ -121,12 +140,17 @@ export default function AutopilotPage() {
           <div className="card-header"><h2>Campaign status</h2></div>
           <div className="card-body autopilot-card-stack">
             <div className="autopilot-detail"><span>Status</span><strong className={`badge ${campaignPaused ? 'badge-yellow' : 'badge-green'}`}>{campaignPaused ? 'Paused' : state?.campaign ? 'Active' : 'Not configured'}</strong></div>
+            <div className="autopilot-detail"><span>Mailbox</span><strong>{state?.mailbox?.status === 'connected' ? state.mailbox.email : 'Not connected'}</strong></div>
             <div className="autopilot-detail"><span>Mode</span><strong>Manual lead selection → human draft approval</strong></div>
-            <div className="autopilot-detail"><span>Daily new-email limit</span><strong>{state?.campaign?.daily_send_limit || dailySendLimit}</strong></div>
-            <div className="autopilot-detail"><span>Sending</span><strong>Disabled until individual approval and mailbox verification</strong></div>
+            <div className="autopilot-detail"><span>Daily new-email limit</span><strong>{state?.stats?.sentToday || 0}/{state?.stats?.sendingLimit || dailySendLimit} used</strong></div>
+            <div className="autopilot-detail"><span>Pending approvals</span><strong>{state?.stats?.pendingApprovals || 0}</strong></div>
+            <div className="autopilot-detail"><span>Sending</span><strong>Allowlisted controlled tests only until live sending is activated</strong></div>
             <div className="autopilot-actions">
               <button className="btn btn-secondary" onClick={togglePause} disabled={working || !state?.campaign}>{campaignPaused ? 'Resume' : 'Pause'}</button>
               <button className="btn btn-primary" onClick={processQueue} disabled={working || !actionable || campaignPaused}>Process next batch</button>
+              <button className="btn btn-outline" onClick={prepareFollowUps} disabled={working || !state?.mailbox}>Prepare due follow-ups</button>
+              <button className="btn btn-outline" onClick={syncReplies} disabled={working || state?.mailbox?.status !== 'connected'}>Sync replies</button>
+              <button className="btn btn-secondary" onClick={processSendQueue} disabled={working || !approvedCount}>Process approved send</button>
             </div>
           </div>
         </div>
@@ -134,12 +158,20 @@ export default function AutopilotPage() {
         <div className="card">
           <div className="card-header"><h2>Needs Your Attention</h2></div>
           <div className="card-body autopilot-card-stack">
-            {attention.length ? attention.map((item) => (
+            {attention.map((item) => (
               <div className="autopilot-item" key={item.id}>
                 <div><strong>{item.lead?.business_name || 'Lead'}</strong><span>{item.last_error || statusLabel(item.status)}</span></div>
                 <span className={`badge ${statusClass(item.status)}`}>{statusLabel(item.status)}</span>
               </div>
-            )) : <p className="autopilot-empty">No failures or drafts requiring revision.</p>}
+            ))}
+            {attentionReplies.map((reply) => (
+              <div className="autopilot-item" key={reply.id}>
+                <div><strong>{reply.lead?.business_name || reply.sender_email}</strong><span>{reply.classification.replaceAll('_', ' ')}</span></div>
+                <span className="badge badge-green">reply</span>
+              </div>
+            ))}
+            {!attention.length && !attentionReplies.length && <p className="autopilot-empty">No failures, replies, or drafts requiring attention.</p>}
+            <div className="autopilot-detail"><span>Upcoming follow-ups</span><strong>{upcomingFollowUps.length}</strong></div>
           </div>
         </div>
       </div>
@@ -191,24 +223,30 @@ export default function AutopilotPage() {
 
   const renderDrafts = () => (
     <div className="autopilot-stack">
-      {drafts.map(({ queueItem, draft, lead }) => (
-        <div className="card" key={queueItem.id}>
+      {drafts.map(({ queueItem, draft, lead }) => {
+        const itemStatus = queueItem?.status || draft.status;
+        return (
+        <div className="card" key={draft.id}>
           <div className="card-header autopilot-draft-header">
             <div><h2>{draft.subject || 'Untitled draft'}</h2><p>{lead?.business_name} → {draft.recipient_email || 'No recipient'}</p></div>
-            <span className={`badge ${statusClass(queueItem.status)}`}>{statusLabel(queueItem.status)}</span>
+            <span className={`badge ${statusClass(itemStatus)}`}>{statusLabel(itemStatus)}</span>
           </div>
           <div className="card-body"><pre className="autopilot-draft-body">{draft.body}</pre></div>
           <div className="card-footer autopilot-actions">
-            {queueItem.status === 'draft_ready' && (
+            {queueItem?.status === 'draft_ready' && (
               <>
                 <button className="btn btn-secondary" onClick={() => reviewDraft(queueItem.id, 'request_revision')} disabled={working}>Request revision</button>
                 <button className="btn btn-primary" onClick={() => reviewDraft(queueItem.id, 'approve')} disabled={working}>Approve draft</button>
               </>
             )}
-            {queueItem.status === 'approved' && <span className="autopilot-empty">Approved. Sending remains disabled until mailbox verification and explicit send approval.</span>}
+            {!queueItem && ['draft', 'scheduled'].includes(draft.status) && (
+              <button className="btn btn-primary" onClick={() => approveFollowUp(draft.id)} disabled={working}>Approve follow-up</button>
+            )}
+            {(queueItem?.status === 'approved' || draft.status === 'approved') && <span className="autopilot-empty">Approved for the controlled send queue. Live prospect sending remains disabled until explicitly activated.</span>}
           </div>
         </div>
-      ))}
+        );
+      })}
       {!drafts.length && <div className="card"><div className="card-body autopilot-empty">No Autopilot drafts are waiting for approval.</div></div>}
     </div>
   );
@@ -217,8 +255,17 @@ export default function AutopilotPage() {
     <div className="card">
       <div className="card-header"><h2>Reply monitoring</h2></div>
       <div className="card-body">
-        <p className="autopilot-empty">Reply synchronization is not implemented yet. This section will only display real received messages once Microsoft Mail.Read-style synchronization is approved and enabled.</p>
-        {(state?.replies || []).map((reply) => <div className="autopilot-item" key={reply.id}><strong>{reply.subject}</strong><span>{reply.sender_email || reply.recipient_email}</span></div>)}
+        {state?.mailbox?.status !== 'connected' && <p className="autopilot-empty">Connect the Microsoft mailbox before synchronizing replies.</p>}
+        {(state?.replies || []).map((reply) => (
+          <div className="autopilot-item" key={reply.id}>
+            <div><strong>{reply.subject || 'No subject'}</strong><span>{reply.sender_email} · {formatDate(reply.received_at)}</span></div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span className={`badge ${reply.requires_attention ? 'badge-green' : 'badge-gray'}`}>{reply.classification.replaceAll('_', ' ')}</span>
+              {reply.disposition === 'open' && <button className="btn btn-outline btn-sm" onClick={() => runAction('/api/outreach/replies/disposition', { replyId: reply.id, disposition: 'resolved' }, 'Reply marked resolved.')} disabled={working}>Resolve</button>}
+            </div>
+          </div>
+        ))}
+        {state?.mailbox?.status === 'connected' && !(state?.replies || []).length && <p className="autopilot-empty">No synchronized outreach replies have been recorded.</p>}
       </div>
     </div>
   );

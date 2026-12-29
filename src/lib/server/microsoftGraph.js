@@ -6,6 +6,12 @@ export const MICROSOFT_SCOPES = [
   'https://graph.microsoft.com/User.Read',
   'https://graph.microsoft.com/Mail.Send',
 ];
+export const MICROSOFT_MAIL_READ_SCOPE = 'https://graph.microsoft.com/Mail.Read';
+export const requestedMicrosoftScopes = () => (
+  process.env.MICROSOFT_ENABLE_MAIL_READ === 'true'
+    ? [...MICROSOFT_SCOPES, MICROSOFT_MAIL_READ_SCOPE]
+    : MICROSOFT_SCOPES
+);
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 
@@ -96,13 +102,49 @@ export function createPkceVerifier() {
   return { verifier, challenge };
 }
 
+const jwtPayload = (token) => {
+  const payload = String(token || '').split('.')[1];
+  if (!payload) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+};
+
+export function assertExpectedMicrosoftTenant(tokenResponse, config = getMicrosoftConfig()) {
+  const tenantClaims = [tokenResponse?.id_token, tokenResponse?.access_token]
+    .map(jwtPayload)
+    .map((payload) => payload?.tid)
+    .filter(Boolean);
+  if (!tenantClaims.length || tenantClaims.some((tenant) => tenant.toLowerCase() !== String(config.tenantId).toLowerCase())) {
+    throw new MicrosoftGraphError('The signed-in Microsoft tenant does not match the configured FluxOne tenant.', 'unexpected_tenant');
+  }
+}
+
+export function microsoftScopesInclude(grantedScopes, requiredScope) {
+  const required = String(requiredScope || '').split('/').pop().toLowerCase();
+  return String(grantedScopes || '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .some((scope) => scope.split('/').pop().toLowerCase() === required);
+}
+
+export function assertRequiredMicrosoftScopes(grantedScopes, { requireMailRead = process.env.MICROSOFT_ENABLE_MAIL_READ === 'true' } = {}) {
+  const required = ['User.Read', 'Mail.Send', ...(requireMailRead ? ['Mail.Read'] : [])];
+  const missing = required.filter((scope) => !microsoftScopesInclude(grantedScopes, scope));
+  if (missing.length) {
+    throw new MicrosoftGraphError(`Microsoft consent did not include the required delegated permission${missing.length === 1 ? '' : 's'}: ${missing.join(', ')}.`, 'missing_granted_scopes', { missing });
+  }
+}
+
 export function buildMicrosoftAuthorizationUrl({ state, codeChallenge }, config = getMicrosoftConfig()) {
   const url = new URL(`https://login.microsoftonline.com/${encodeURIComponent(config.tenantId)}/oauth2/v2.0/authorize`);
   url.searchParams.set('client_id', config.clientId);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('redirect_uri', config.redirectUri);
   url.searchParams.set('response_mode', 'query');
-  url.searchParams.set('scope', MICROSOFT_SCOPES.join(' '));
+  url.searchParams.set('scope', requestedMicrosoftScopes().join(' '));
   url.searchParams.set('state', state);
   url.searchParams.set('code_challenge', codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
@@ -152,14 +194,14 @@ export const exchangeMicrosoftCode = ({ code, verifier }, config = getMicrosoftC
     grant_type: 'authorization_code',
     code,
     code_verifier: verifier,
-    scope: MICROSOFT_SCOPES.join(' '),
+    scope: requestedMicrosoftScopes().join(' '),
   }, config);
 
 export const refreshMicrosoftToken = (refreshToken, config = getMicrosoftConfig()) =>
   microsoftTokenRequest({
     grant_type: 'refresh_token',
     refresh_token: refreshToken,
-    scope: MICROSOFT_SCOPES.join(' '),
+    scope: requestedMicrosoftScopes().join(' '),
   }, config);
 
 export async function graphFetch(path, { accessToken, method = 'GET', body } = {}) {

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
+  assertExpectedMicrosoftTenant,
+  assertRequiredMicrosoftScopes,
   clearMicrosoftOAuthCookie,
   encryptSecret,
   exchangeMicrosoftCode,
@@ -42,10 +44,18 @@ export async function GET(request) {
 
     const token = await exchangeMicrosoftCode({ code, verifier: payload.verifier }, config);
     if (!token.access_token || !token.refresh_token) return finish(request, { microsoft: 'error', reason: 'incomplete_token_response' });
+    try {
+      assertExpectedMicrosoftTenant(token, config);
+      assertRequiredMicrosoftScopes(token.scope);
+    } catch (scopeError) {
+      return finish(request, { microsoft: 'error', reason: scopeError.code === 'missing_granted_scopes' ? 'missing_granted_scopes' : 'unexpected_tenant' });
+    }
 
     const profile = await graphFetch('/me', { accessToken: token.access_token });
     const email = (profile?.mail || profile?.userPrincipalName || '').toLowerCase();
     if (!email) return finish(request, { microsoft: 'error', reason: 'mailbox_identity_unavailable' });
+    const allowedMailbox = String(process.env.MICROSOFT_ALLOWED_MAILBOX || '').trim().toLowerCase();
+    if (allowedMailbox && email !== allowedMailbox) return finish(request, { microsoft: 'error', reason: 'unauthorized_mailbox' });
 
     const service = getServiceSupabase(config);
     const { data: membership, error: membershipError } = await service

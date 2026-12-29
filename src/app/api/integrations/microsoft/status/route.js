@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireMember } from '@/lib/server/auth';
-import { getMicrosoftConfig, getServiceSupabase } from '@/lib/server/microsoftGraph';
+import { getMicrosoftConfig, getServiceSupabase, requestedMicrosoftScopes } from '@/lib/server/microsoftGraph';
 
 export async function GET(request) {
   const auth = await requireMember(request, { roles: ['admin', 'operator'] });
@@ -15,7 +15,8 @@ export async function GET(request) {
     email: null,
     displayName: null,
     expiresAt: null,
-    scopes: [],
+    scopes: requestedMicrosoftScopes(),
+    mailReadEnabled: requestedMicrosoftScopes().includes('https://graph.microsoft.com/Mail.Read'),
     lastSyncAt: null,
     legacyEnabled: process.env.LEGACY_SMTP_ENABLED === 'true',
   };

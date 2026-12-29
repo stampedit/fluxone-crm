@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  assertExpectedMicrosoftTenant,
+  assertRequiredMicrosoftScopes,
   buildMicrosoftAuthorizationUrl,
   createOAuthState,
   decryptSecret,
@@ -55,6 +57,27 @@ describe('Microsoft Graph OAuth security helpers', () => {
     expect(url.searchParams.get('scope')).toContain('Mail.Send');
     expect(url.searchParams.get('scope')).not.toContain('Mail.ReadWrite');
     expect(url.toString()).not.toContain('server-only-secret');
+  });
+
+  it('adds Mail.Read only when reply synchronization is explicitly enabled', () => {
+    process.env.MICROSOFT_ENABLE_MAIL_READ = 'true';
+    const url = new URL(buildMicrosoftAuthorizationUrl({ state: 'state', codeChallenge: 'challenge' }, getMicrosoftConfig()));
+    expect(url.searchParams.get('scope')).toContain('Mail.Read');
+    expect(url.searchParams.get('scope')).not.toContain('Mail.ReadWrite');
+    delete process.env.MICROSOFT_ENABLE_MAIL_READ;
+  });
+
+  it('rejects OAuth tokens from an unexpected tenant', () => {
+    const tokenFor = (tenant) => `header.${Buffer.from(JSON.stringify({ tid: tenant })).toString('base64url')}.signature`;
+    expect(() => assertExpectedMicrosoftTenant({ access_token: tokenFor('tenant-id') })).not.toThrow();
+    expect(() => assertExpectedMicrosoftTenant({ access_token: tokenFor('other-tenant') })).toThrow(/tenant/);
+  });
+
+  it('verifies required granted delegated scopes without requiring Mail.ReadWrite', () => {
+    const granted = 'offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Send';
+    expect(() => assertRequiredMicrosoftScopes(granted, { requireMailRead: false })).not.toThrow();
+    expect(() => assertRequiredMicrosoftScopes(granted, { requireMailRead: true })).toThrow(/Mail\.Read/);
+    expect(() => assertRequiredMicrosoftScopes(`${granted} https://graph.microsoft.com/Mail.Read`, { requireMailRead: true })).not.toThrow();
   });
 
   it('uses Graph inline fileAttachment JSON for small attachments', () => {

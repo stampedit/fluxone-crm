@@ -280,11 +280,13 @@ export async function processAutopilotQueue({
         senderName: 'James',
         senderBusiness: 'Minor Cleaning Service',
         senderCity: 'Sioux Falls',
+        postalAddress: process.env.MCS_POSTAL_ADDRESS || '',
       });
       await setQueueStatus(service, item, { status: 'drafting', stage: 'draft', last_error: null });
       const draftPayload = {
         account_id: accountId,
         lead_id: item.lead_id,
+        campaign_id: item.campaign_id,
         subject: generated.subject,
         body: generated.body,
         template_id: 'autopilot_mcs',
@@ -341,45 +343,55 @@ export async function processAutopilotQueue({
 }
 
 export async function getAutopilotState({ client, accountId }) {
-  const [{ data: campaigns, error: campaignError }, { data: queue, error: queueError }, { data: leads, error: leadError }, { data: activities, error: activityError }] = await Promise.all([
+  const [{ data: campaigns, error: campaignError }, { data: queue, error: queueError }, { data: leads, error: leadError }, { data: activities, error: activityError }, { data: mailbox, error: mailboxError }, { data: replies, error: replyError }, { data: messages, error: messageError }] = await Promise.all([
     client.from('lead_campaigns').select('*').eq('account_id', accountId).eq('name', CAMPAIGN_NAME).order('created_at', { ascending: false }),
     client.from('autopilot_queue_items').select('*').eq('account_id', accountId).order('created_at', { ascending: false }),
     client.from('leads').select('*').eq('account_id', accountId).order('created_at', { ascending: false }),
-    client.from('lead_activities').select('*').eq('account_id', accountId).like('activity_type', 'autopilot%').order('created_at', { ascending: false }).limit(100),
+    client.from('lead_activities').select('*').eq('account_id', accountId).order('created_at', { ascending: false }).limit(150),
+    client.from('mailbox_connections').select('email,display_name,status,access_token_expires_at,last_sync_at').eq('account_id', accountId).eq('provider', 'microsoft').maybeSingle(),
+    client.from('outreach_replies').select('*').eq('account_id', accountId).order('received_at', { ascending: false }).limit(50),
+    client.from('lead_messages').select('*').eq('account_id', accountId).order('created_at', { ascending: false }).limit(250),
   ]);
-  for (const error of [campaignError, queueError, leadError, activityError]) if (error) throw error;
+  for (const error of [campaignError, queueError, leadError, activityError, mailboxError, replyError, messageError]) if (error) throw error;
   const draftIds = asArray(queue).map((item) => item.draft_message_id).filter(Boolean);
   const { data: drafts, error: draftError } = draftIds.length
     ? await client.from('lead_messages').select('*').eq('account_id', accountId).in('id', draftIds)
     : { data: [], error: null };
   if (draftError) throw draftError;
-  const { data: replies, error: replyError } = await client
-    .from('lead_messages')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('status', 'received')
-    .order('created_at', { ascending: false })
-    .limit(50);
-  if (replyError) throw replyError;
   const leadById = new Map(asArray(leads).map((lead) => [lead.id, lead]));
   const draftById = new Map(asArray(drafts).map((draft) => [draft.id, draft]));
   const queuedLeadIds = new Set(asArray(queue).map((item) => item.lead_id));
   const items = asArray(queue).map((item) => ({ ...item, lead: leadById.get(item.lead_id) || null, draft: draftById.get(item.draft_message_id) || null }));
+  const campaign = asArray(campaigns)[0] || null;
+  const today = new Date().toDateString();
+  const followUps = asArray(messages).filter((message) => message.parent_message_id && ['scheduled', 'draft', 'approved'].includes(message.status));
   const stats = {
     queued: items.filter((item) => ['queued', 'researching', 'drafting', 'needs_revision'].includes(item.status)).length,
     researched: items.filter((item) => ['researched', 'qualified', 'drafting', 'draft_ready', 'approved'].includes(item.status)).length,
     drafts: items.filter((item) => item.status === 'draft_ready').length,
-    interested: asArray(leads).filter((lead) => lead.status === 'interested').length,
+    pendingApprovals: asArray(messages).filter((message) => ['draft', 'scheduled'].includes(message.status)).length,
+    approvedForSending: asArray(messages).filter((message) => message.status === 'approved' && message.direction === 'outbound').length,
+    interested: asArray(replies).filter((reply) => ['interested', 'requested_information', 'requested_walkthrough'].includes(reply.classification)).length,
     replies: asArray(replies).length,
     failed: items.filter((item) => item.status === 'failed').length,
+    followUps: followUps.length,
+    sentToday: asArray(messages).filter((message) => message.provider_accepted_at && new Date(message.provider_accepted_at).toDateString() === today).length,
+    sendingLimit: campaign?.daily_send_limit || 10,
   };
-  const activity = asArray(activities).map((item) => ({ ...item, lead: leadById.get(item.lead_id) || null }));
+  const activity = asArray(activities)
+    .filter((item) => item.activity_type?.startsWith('autopilot') || ['reply_received', 'follow_up_scheduled'].includes(item.activity_type))
+    .map((item) => ({ ...item, lead: leadById.get(item.lead_id) || null }));
   return {
-    campaign: asArray(campaigns)[0] || null,
+    campaign,
+    mailbox: mailbox || null,
     queue: items,
     unqueuedLeads: asArray(leads).filter((lead) => !queuedLeadIds.has(lead.id)),
-    drafts: items.filter((item) => item.draft).map((item) => ({ queueItem: item, draft: item.draft, lead: item.lead })),
+    drafts: [
+      ...items.filter((item) => item.draft).map((item) => ({ queueItem: item, draft: item.draft, lead: item.lead })),
+      ...followUps.map((message) => ({ queueItem: null, draft: message, lead: leadById.get(message.lead_id) || null })),
+    ],
     replies: asArray(replies).map((reply) => ({ ...reply, lead: leadById.get(reply.lead_id) || null })),
+    followUps,
     activity,
     stats,
   };

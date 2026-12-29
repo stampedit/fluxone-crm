@@ -1,0 +1,232 @@
+import { getServiceSupabase, getValidMicrosoftConnection, graphFetch } from '@/lib/server/microsoftGraph';
+
+const now = () => new Date().toISOString();
+const asArray = (value) => (Array.isArray(value) ? value : []);
+const normalizeSubject = (value) => String(value || '')
+  .replace(/^(re|fw|fwd|automatic reply|auto reply|out of office):\s*/i, '')
+  .trim()
+  .toLowerCase();
+
+export function classifyReply(message) {
+  const text = `${message.subject || ''}\n${message.bodyPreview || ''}`.toLowerCase();
+  if (/\b(unsubscribe|opt[- ]?out|remove me|do not email|stop emailing|take me off)\b/.test(text)) return 'opt_out';
+  if (/\b(undeliverable|delivery failed|delivery failure|returned mail|mailbox unavailable|address rejected|recipient not found)\b/.test(text)) return 'delivery_failure';
+  if (/\b(out of office|automatic reply|auto[- ]?reply|vacation|away from the office|returning on)\b/.test(text)) return 'out_of_office';
+  if (/\b(walk\s?through|walkthrough|site visit|visit our|tour the|come by|schedule a time)\b/.test(text)) return 'requested_walkthrough';
+  if (/\b(more information|more info|details|pricing|quote|proposal|send me information|tell me more)\b/.test(text)) return 'requested_information';
+  if (/\b(wrong (person|contact|department)|not the right (person|contact)|forward(ed)? this|contact someone else)\b/.test(text)) return 'wrong_contact';
+  if (/\b(not interested|no thanks|no thank you|pass\b|decline|already have (a )?(cleaner|cleaning)|we are set)\b/.test(text)) return 'not_interested';
+  if (/\b(interested|yes|sounds good|tell me|call me|schedule|book|quote us|get a quote|what would it cost)\b/.test(text)) return 'interested';
+  return 'needs_human_review';
+}
+
+const findOriginalMessage = async (service, { accountId, message }) => {
+  const conversationId = message.conversationId || null;
+  if (conversationId) {
+    const { data, error } = await service
+      .from('lead_messages')
+      .select('*')
+      .eq('account_id', accountId)
+      .eq('conversation_id', conversationId)
+      .in('status', ['provider_accepted', 'sent'])
+      .order('provider_accepted_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    if (data) return data;
+  }
+
+  const sender = (message.from?.emailAddress?.address || '').toLowerCase();
+  if (!sender) return null;
+  const { data: candidates, error } = await service
+    .from('lead_messages')
+    .select('*')
+    .eq('account_id', accountId)
+    .ilike('recipient_email', sender)
+    .in('status', ['provider_accepted', 'sent'])
+    .order('provider_accepted_at', { ascending: false })
+    .limit(10);
+  if (error) throw error;
+  const normalized = normalizeSubject(message.subject);
+  return asArray(candidates).find((candidate) => normalizeSubject(candidate.subject) === normalized || normalized.includes(normalizeSubject(candidate.subject))) || null;
+};
+
+const pausePendingFollowUps = async (service, { accountId, originalMessageId }) => {
+  const { error } = await service
+    .from('lead_messages')
+    .update({
+      status: 'draft',
+      approved_at: null,
+      approved_by: null,
+      approval_fingerprint: null,
+      scheduled_for: null,
+      error: 'A relevant reply paused this follow-up for human review.',
+      updated_at: now(),
+    })
+    .eq('account_id', accountId)
+    .eq('parent_message_id', originalMessageId)
+    .in('status', ['scheduled', 'approved']);
+  if (error) throw error;
+};
+
+const suppressSender = async (service, reply, classification) => {
+  if (classification !== 'opt_out' && classification !== 'delivery_failure' && classification !== 'wrong_contact') return;
+  const reason = classification === 'opt_out' ? 'opt_out' : classification === 'delivery_failure' ? 'bounce' : 'wrong_contact';
+  const { error } = await service
+    .from('contact_suppressions')
+    .upsert({
+      account_id: reply.account_id,
+      lead_id: reply.lead_id,
+      email: reply.sender_email,
+      reason,
+      source: classification === 'delivery_failure' ? 'provider' : 'reply',
+      metadata: { reply_id: reply.id, classification },
+      resolved_at: null,
+      updated_at: now(),
+    }, { onConflict: 'account_id,email' });
+  if (error) throw error;
+};
+
+const updateLeadDisposition = async (service, reply, classification) => {
+  const updates = {};
+  if (classification === 'interested' || classification === 'requested_information' || classification === 'requested_walkthrough') updates.status = 'interested';
+  if (classification === 'not_interested' || classification === 'opt_out') updates.status = 'lost';
+  if (classification === 'wrong_contact') updates.status = 'contacted';
+  if (!Object.keys(updates).length || !reply.lead_id) return;
+  const { error } = await service
+    .from('leads')
+    .update({ ...updates, updated_at: now() })
+    .eq('account_id', reply.account_id)
+    .eq('id', reply.lead_id);
+  if (error) throw error;
+};
+
+export async function updateReplyDisposition({ accountId, userId, replyId, disposition, classification }) {
+  const service = getServiceSupabase();
+  const allowedDispositions = ['open', 'resolved', 'ignored'];
+  const allowedClassifications = [
+    'interested', 'requested_information', 'requested_walkthrough', 'wrong_contact',
+    'not_interested', 'out_of_office', 'opt_out', 'delivery_failure', 'needs_human_review',
+  ];
+  if (!allowedDispositions.includes(disposition)) throw new Error('Unsupported reply disposition.');
+  if (classification && !allowedClassifications.includes(classification)) throw new Error('Unsupported reply classification.');
+  const nextClassification = classification || null;
+  const updates = {
+    disposition,
+    resolved_at: disposition === 'open' ? null : now(),
+    resolved_by: disposition === 'open' ? null : userId,
+    updated_at: now(),
+    ...(classification ? { classification } : {}),
+  };
+  if (nextClassification) {
+    updates.requires_attention = disposition === 'open' && ['interested', 'requested_information', 'requested_walkthrough', 'opt_out', 'delivery_failure', 'needs_human_review'].includes(nextClassification);
+  } else if (disposition !== 'open') {
+    updates.requires_attention = false;
+  }
+  const { data: reply, error } = await service
+    .from('outreach_replies')
+    .update(updates)
+    .eq('account_id', accountId)
+    .eq('id', replyId)
+    .select()
+    .single();
+  if (error) throw error;
+  if ((classification || reply.classification) === 'opt_out') await suppressSender(service, reply, 'opt_out');
+  return reply;
+}
+
+export async function syncMicrosoftReplies({ accountId, limit = 25 }) {
+  const service = getServiceSupabase();
+  const { accessToken, connection } = await getValidMicrosoftConnection(accountId);
+  const scopes = asArray(connection.scopes).join(' ').toLowerCase();
+  if (!scopes.includes('mail.read')) {
+    const error = new Error('Microsoft Mail.Read is not granted. Add the delegated permission, set MICROSOFT_ENABLE_MAIL_READ=true, and reconnect the mailbox.');
+    error.code = 'mail_read_not_enabled';
+    throw error;
+  }
+
+  const pageSize = Math.min(Math.max(Number(limit) || 25, 1), 50);
+  const response = await graphFetch(`/me/mailFolders/inbox/messages?${new URLSearchParams({
+    '$top': String(pageSize),
+    '$orderby': 'receivedDateTime desc',
+    '$select': 'id,conversationId,internetMessageId,subject,bodyPreview,from,toRecipients,receivedDateTime,isDraft',
+  })}`, { accessToken });
+  const messages = asArray(response.value).filter((message) => !message.isDraft);
+  const results = [];
+  let correlated = 0;
+
+  for (const message of messages) {
+    const original = await findOriginalMessage(service, { accountId, message });
+    if (!original) continue;
+    const sender = (message.from?.emailAddress?.address || '').toLowerCase();
+    if (!sender) continue;
+    correlated += 1;
+    const { data: existingReply, error: existingError } = await service
+      .from('outreach_replies')
+      .select('id')
+      .eq('account_id', accountId)
+      .eq('provider', 'microsoft')
+      .eq('provider_message_id', message.id)
+      .maybeSingle();
+    if (existingError) throw existingError;
+    if (existingReply) continue;
+    const classification = classifyReply(message);
+    const replyRow = {
+      account_id: accountId,
+      lead_id: original.lead_id,
+      campaign_id: original.campaign_id,
+      original_message_id: original.id,
+      mailbox_connection_id: connection.id,
+      provider: 'microsoft',
+      provider_message_id: message.id,
+      conversation_id: message.conversationId || null,
+      internet_message_id: message.internetMessageId || null,
+      sender_email: sender,
+      recipient_email: message.toRecipients?.[0]?.emailAddress?.address?.toLowerCase() || connection.email,
+      subject: message.subject || '',
+      body_preview: message.bodyPreview || '',
+      received_at: message.receivedDateTime || now(),
+      classification,
+      disposition: 'open',
+      requires_attention: ['interested', 'requested_information', 'requested_walkthrough', 'opt_out', 'delivery_failure', 'needs_human_review'].includes(classification),
+      raw_summary: {
+        fromName: message.from?.emailAddress?.name || null,
+        correlation: original.conversation_id === message.conversationId ? 'conversation_id' : 'recipient_subject',
+      },
+      updated_at: now(),
+    };
+    const { data: reply, error: replyError } = await service
+      .from('outreach_replies')
+      .insert(replyRow)
+      .select()
+      .single();
+    if (replyError) {
+      if (replyError.code === '23505') continue;
+      throw replyError;
+    }
+
+    await service
+      .from('lead_messages')
+      .update({ replied_at: reply.received_at, status: 'sent', updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', original.id);
+    await pausePendingFollowUps(service, { accountId, originalMessageId: original.id });
+    await suppressSender(service, reply, classification);
+    await updateLeadDisposition(service, reply, classification);
+    await service.from('lead_activities').insert({
+      account_id: accountId,
+      lead_id: original.lead_id,
+      activity_type: 'reply_received',
+      description: `Reply classified as ${classification.replace(/_/g, ' ')}.`,
+      metadata: { reply_id: reply.id, original_message_id: original.id, classification },
+    });
+    results.push({ id: reply.id, classification, requiresAttention: reply.requires_attention });
+  }
+
+  await service
+    .from('mailbox_connections')
+    .update({ last_sync_at: now(), last_error: null, updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('id', connection.id);
+  return { scanned: messages.length, correlated, synced: results.length, results };
+}

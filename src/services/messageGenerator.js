@@ -886,6 +886,11 @@ export function generateMessage(leadInput, rawOptions = {}) {
     if (countWords(body) > 50) {
       body = trimToWordCount(body, 50);
     }
+  } else {
+    const footer = [];
+    if (options.postalAddress) footer.push(`Minor Cleaning Service LLC, ${options.postalAddress}`);
+    footer.push('If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.');
+    body = `${body}\n\n${footer.join('\n')}`;
   }
 
   return {

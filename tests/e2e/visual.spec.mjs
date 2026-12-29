@@ -33,6 +33,13 @@ test('captures the approved FluxOne screens on desktop and mobile', async ({ pag
       await expect(page.locator('.composer-card')).toBeVisible();
     }
     await page.screenshot({ path: path.join(screenshotDirectory, `${testInfo.project.name}-${name}.png`), fullPage: true });
+    if (name === 'autopilot') {
+      for (const tab of ['Queue', 'Drafts', 'Replies', 'Activity']) {
+        await page.getByRole('button', { name: tab }).click();
+        await expect(page.getByRole('button', { name: tab })).toHaveClass(/btn-primary/);
+        await page.screenshot({ path: path.join(screenshotDirectory, `${testInfo.project.name}-autopilot-${tab.toLowerCase()}.png`), fullPage: true });
+      }
+    }
   }
 
   if (testInfo.project.name === 'mobile-chromium') {

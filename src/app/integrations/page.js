@@ -10,6 +10,7 @@ const scopeLabels = {
   offline_access: 'Keep the mailbox connected with token renewal',
   'https://graph.microsoft.com/User.Read': 'Read the connected mailbox identity',
   'https://graph.microsoft.com/Mail.Send': 'Send approved outreach as the connected mailbox',
+  'https://graph.microsoft.com/Mail.Read': 'Read only enough mailbox data to synchronize outreach replies',
 };
 
 function statusBadge(status) {
