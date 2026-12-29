@@ -126,6 +126,7 @@ describe('transactional messages and attachments', () => {
       subject: 'B message',
       body: 'B',
       status: 'approved',
+      approved_by: adminB.id,
     }).select().single();
     expect(message.error).toBeNull();
 

@@ -245,7 +245,7 @@ describe('Phase D replies and controlled follow-ups', () => {
   it('prepares a first follow-up as a scheduled approval reminder', async () => {
     const lead = await insertLead(accountA.id, `followup-${randomUUID()}@controlled.test`);
     const campaign = await insertCampaign(accountA.id, { follow_up_intervals_business_days: [3, 7], max_follow_ups: 2 });
-    const sentAt = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
+    const sentAt = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
     const original = await insertMessage({
       lead_id: lead.id,
       campaign_id: campaign.id,

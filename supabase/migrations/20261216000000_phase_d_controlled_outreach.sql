@@ -333,14 +333,15 @@ create trigger outreach_replies_integrity
   before insert or update on public.outreach_replies
   for each row execute function public.outreach_replies_integrity();
 
-create or replace function public.claim_outreach_message(
+drop function if exists public.claim_outreach_message(uuid, uuid, uuid, uuid, text);
+create function public.claim_outreach_message(
   p_account_id uuid,
   p_message_id uuid,
   p_attempt_id uuid,
   p_user_id uuid,
   p_provider text
 )
-returns public.lead_messages
+returns jsonb
 language plpgsql
 security definer
 set search_path = ''
@@ -426,7 +427,7 @@ begin
     and account_id = p_account_id
   returning * into v_message;
 
-  return v_message;
+  return to_jsonb(v_message);
 end;
 $$;
 

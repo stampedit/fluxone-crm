@@ -102,10 +102,11 @@ describe('API route roles and configuration', () => {
   it('send-email allows admin and operator members but stays disabled by default', async () => {
     const asEmployee = await sendPOST(req('/api/send-email', { token: employee.token, method: 'POST', body: { to: 'a@b.co', subject: 's', body: 'b' } }));
     expect(asEmployee.status).toBe(403);
-    const asOperator = await sendPOST(req('/api/send-email', { token: operator.token, method: 'POST', body: { to: 'a@b.co', subject: 's', body: 'b' } }));
+    const messageRecordId = '00000000-0000-4000-8000-000000000000';
+    const asOperator = await sendPOST(req('/api/send-email', { token: operator.token, method: 'POST', body: { messageRecordId } }));
     expect(asOperator.status).toBe(503);
     expect((await asOperator.json()).code).toBe('sending_disabled');
-    const asAdmin = await sendPOST(req('/api/send-email', { token: adminUser.token, method: 'POST', body: { to: 'a@b.co', subject: 's', body: 'b' } }));
+    const asAdmin = await sendPOST(req('/api/send-email', { token: adminUser.token, method: 'POST', body: { messageRecordId } }));
     expect(asAdmin.status).toBe(503);
     expect((await asAdmin.json()).code).toBe('sending_disabled');
   });
