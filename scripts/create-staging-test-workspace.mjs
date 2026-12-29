@@ -27,44 +27,75 @@ if (projectRef !== process.env.CONFIRM_STAGING_PROJECT_REF) {
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
+const workspaceName = 'FluxOne Staging Test Workspace';
+const email = process.env.STAGING_TEST_EMAIL.toLowerCase();
 
-const { data: account, error: accountError } = await supabase
+let { data: account, error: accountLookupError } = await supabase
   .from('accounts')
-  .insert({ name: 'FluxOne Staging Test Workspace' })
   .select()
-  .single();
-if (accountError) throw accountError;
+  .eq('name', workspaceName)
+  .order('created_at', { ascending: true })
+  .limit(1)
+  .maybeSingle();
+if (accountLookupError) throw accountLookupError;
+if (!account) {
+  const insertedAccount = await supabase
+    .from('accounts')
+    .insert({ name: workspaceName })
+    .select()
+    .single();
+  if (insertedAccount.error) throw insertedAccount.error;
+  account = insertedAccount.data;
+}
 
-const { data: userResult, error: userError } = await supabase.auth.admin.createUser({
-  email: process.env.STAGING_TEST_EMAIL.toLowerCase(),
-  password: process.env.STAGING_TEST_PASSWORD,
-  email_confirm: true,
-});
-if (userError) throw userError;
+let user = null;
+const existingUsers = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
+if (existingUsers.error) throw existingUsers.error;
+user = existingUsers.data.users.find((item) => item.email?.toLowerCase() === email) || null;
+if (!user) {
+  const createdUser = await supabase.auth.admin.createUser({
+    email,
+    password: process.env.STAGING_TEST_PASSWORD,
+    email_confirm: true,
+  });
+  if (createdUser.error) throw createdUser.error;
+  user = createdUser.data.user;
+}
 
 const { error: memberError } = await supabase
   .from('account_members')
-  .insert({ account_id: account.id, user_id: userResult.user.id, role: 'admin' });
+  .upsert({ account_id: account.id, user_id: user.id, role: 'admin', status: 'active', source: 'owner_confirmed' }, { onConflict: 'account_id,user_id' });
 if (memberError) throw memberError;
 
-const { error: leadError } = await supabase
+const { data: existingLead, error: leadLookupError } = await supabase
   .from('leads')
-  .insert({
-    account_id: account.id,
-    business_name: 'Synthetic Sioux Falls Property Group',
-    category: 'property management',
-    city: 'Sioux Falls',
-    state: 'SD',
-    email: process.env.STAGING_TEST_EMAIL.toLowerCase(),
-    lead_source: 'synthetic_test',
-    notes: 'Synthetic staging record. Do not use for real outreach.',
-  });
-if (leadError) throw leadError;
+  .select('id')
+  .eq('account_id', account.id)
+  .eq('lead_source', 'synthetic_test')
+  .ilike('email', email)
+  .limit(1)
+  .maybeSingle();
+if (leadLookupError) throw leadLookupError;
+if (!existingLead) {
+  const { error: leadError } = await supabase
+    .from('leads')
+    .insert({
+      account_id: account.id,
+      business_name: 'Synthetic Sioux Falls Property Group',
+      category: 'property management',
+      city: 'Sioux Falls',
+      state: 'SD',
+      email,
+      lead_source: 'synthetic_test',
+      notes: 'Synthetic staging record. Do not use for real outreach.',
+    });
+  if (leadError) throw leadError;
+}
 
 console.log(JSON.stringify({
   accountId: account.id,
-  userId: userResult.user.id,
-  email: process.env.STAGING_TEST_EMAIL.toLowerCase(),
+  userId: user.id,
+  email,
   workspace: account.name,
-  syntheticLeadCreated: true,
+  syntheticLeadCreated: !existingLead,
 }, null, 2));

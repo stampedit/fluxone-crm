@@ -276,6 +276,7 @@ describe('Phase D replies and controlled follow-ups', () => {
         account_id: accountA.id,
         provider: 'microsoft',
         email: 'sender@controlled.test',
+        tenant_id: 'controlled-test-tenant',
         status: 'connected',
         access_token_encrypted: 'v1.test-access-ciphertext',
         refresh_token_encrypted: 'v1.test-refresh-ciphertext',

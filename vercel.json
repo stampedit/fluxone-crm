@@ -3,7 +3,7 @@
   "git": {
     "deploymentEnabled": {
       "integration/**": false,
-      "integration/fluxone-v2-phase-b": false
+      "integration/fluxone-v2-phase-b": true
     }
   }
 }
