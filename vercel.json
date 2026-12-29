@@ -6,11 +6,15 @@
       "integration/fluxone-v2-phase-b": true
     }
   },
+  "functions": {
+    "src/app/api/outreach/worker-scheduled/route.js": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
   "schedules": {
     "fluxone-controlled-outreach-worker": {
       "schedule": "*/15 * * * *",
-      "path": "/api/outreach/worker",
-      "requestMethod": "POST"
+      "function": "api/outreach/worker-scheduled"
     }
   }
 }
