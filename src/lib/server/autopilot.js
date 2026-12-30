@@ -481,4 +481,62 @@ export async function reviewAutopilotDraft({ client, accountId, queueItemId, act
   return item;
 }
 
+
+export async function reviewStandaloneMessage({ client, accountId, messageId, action, userId }) {
+  const { data: message, error } = await client
+    .from('lead_messages')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('id', messageId)
+    .single();
+  if (error) throw error;
+  if (message.direction !== 'outbound' || !['pending', 'manual'].includes(message.provider || 'pending') || message.sent_at) {
+    throw new Error('Only an unsent outbound draft can be reviewed here.');
+  }
+
+  const { data: linkedQueueItem, error: queueLookupError } = await client
+    .from('autopilot_queue_items')
+    .select('id')
+    .eq('account_id', accountId)
+    .eq('draft_message_id', messageId)
+    .maybeSingle();
+  if (queueLookupError) throw queueLookupError;
+  if (linkedQueueItem) throw new Error('This draft belongs to an Autopilot queue item and must be reviewed through that queue item.');
+
+  if (action === 'approve') {
+    if (message.status !== 'draft') throw new Error('Only drafts awaiting approval can be approved.');
+    const { error: updateError } = await client
+      .from('lead_messages')
+      .update({ status: 'approved', approved_at: now(), approved_by: userId, updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', messageId)
+      .eq('status', 'draft')
+      .select('id')
+      .single();
+    if (updateError) throw updateError;
+  } else if (action === 'request_revision') {
+    if (message.status !== 'approved') throw new Error('Only an approved message can be sent back for revision.');
+    const { error: updateError } = await client
+      .from('lead_messages')
+      .update({ status: 'draft', approved_at: null, approved_by: null, updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', messageId)
+      .eq('status', 'approved')
+      .select('id')
+      .single();
+    if (updateError) throw updateError;
+  } else {
+    throw new Error('Unsupported review action.');
+  }
+
+  await recordActivity(client, {
+    accountId,
+    leadId: message.lead_id,
+    type: action === 'approve' ? 'outreach_message_approved' : 'outreach_revision_requested',
+    description: action === 'approve' ? 'Message approved for a later controlled send.' : 'Message sent back for revision.',
+    metadata: { message_id: messageId },
+  });
+  return message;
+}
+
 export { CAMPAIGN_NAME, DEFAULT_INDUSTRIES, normalizeLead };

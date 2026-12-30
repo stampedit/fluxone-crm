@@ -115,6 +115,33 @@ describe('Autopilot campaign and durable queue', () => {
     expect(message.data.sent_at).toBeNull();
   });
 
+  it('approves a standalone follow-up draft only through the server approval route', async () => {
+    const draft = await admin().from('lead_messages').insert({
+      account_id: accountA.id,
+      lead_id: leadA.id,
+      subject: 'Follow-up draft',
+      body: 'A controlled follow-up draft.',
+      recipient_email: 'manager@example.test',
+      direction: 'outbound',
+      provider: 'manual',
+      status: 'draft',
+    }).select().single();
+    expect(draft.error).toBeNull();
+
+    const approved = await approvalsPOST(req('/api/autopilot/approvals', {
+      token: adminA.token,
+      method: 'POST',
+      body: { messageId: draft.data.id, action: 'approve' },
+    }));
+    expect(approved.status).toBe(200);
+
+    const message = await admin().from('lead_messages').select('status,approved_by,sent_at').eq('id', draft.data.id).single();
+    expect(message.error).toBeNull();
+    expect(message.data.status).toBe('approved');
+    expect(message.data.approved_by).toBe(adminA.id);
+    expect(message.data.sent_at).toBeNull();
+  });
+
   it('pauses and resumes queued processing without enabling sending', async () => {
     const paused = await controlPOST(req('/api/autopilot/control', { token: adminA.token, method: 'POST', body: { action: 'pause' } }));
     expect(paused.status).toBe(200);

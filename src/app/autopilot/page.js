@@ -4,7 +4,6 @@ import { useMemo, useState, useEffect } from 'react';
 import AuthGuard from '@/components/AuthGuard';
 import Navigation from '@/components/Navigation';
 import { authFetch } from '@/lib/apiClient';
-import { updateMessageRecord } from '@/services/supabaseService';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -113,18 +112,7 @@ export default function AutopilotPage() {
   const prepareFollowUps = () => runAction('/api/outreach/follow-ups/prepare', { limit: 10 }, 'Due follow-ups were prepared for approval.');
   const togglePause = () => runAction('/api/autopilot/control', { action: campaignPaused ? 'resume' : 'pause' }, campaignPaused ? 'Autopilot resumed.' : 'Autopilot paused.');
   const reviewDraft = (queueItemId, action) => runAction('/api/autopilot/approvals', { queueItemId, action }, action === 'approve' ? 'Draft approved for later controlled sending.' : 'Draft sent back for revision.');
-  const approveStandaloneDraft = async (messageId) => {
-    setWorking(true);
-    try {
-      await updateMessageRecord(messageId, { status: 'approved', approved_at: new Date().toISOString() });
-      setNotice({ type: 'success', text: 'Draft approved for the controlled send queue.' });
-      await loadState();
-    } catch (error) {
-      setNotice({ type: 'error', text: error.message || 'Could not approve the follow-up.' });
-    } finally {
-      setWorking(false);
-    }
-  };
+  const approveStandaloneDraft = (messageId) => runAction('/api/autopilot/approvals', { messageId, action: 'approve' }, 'Draft approved for the controlled send queue.');
 
   const renderOverview = () => (
     <>
