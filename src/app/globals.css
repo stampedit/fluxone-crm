@@ -2239,6 +2239,6 @@ body[data-device="mobile"] .card-body h3 {
   .autopilot-stats, .autopilot-config { grid-template-columns: 1fr; }
   .autopilot-item { align-items: flex-start; flex-direction: column; }
   .autopilot-actions { justify-content: stretch; }
-  .autopilot-actions .btn { flex: 1; }
+  .autopilot-actions .btn { flex: 1 1 180px; }
 }
 @media (max-width: 800px) { .autopilot-grid { grid-template-columns: 1fr; } }
