@@ -1,5 +1,7 @@
 import { generateMessage, normalizeLead } from '@/services/messageGenerator';
 import { getServiceSupabase } from '@/lib/server/microsoftGraph';
+import { getSelectedMailboxConnection } from '@/lib/server/mailboxProviders';
+import { getWorkspaceSenderIdentity, senderMessageOptions } from '@/lib/server/senderIdentity';
 import { safeFetch } from '@/lib/server/safeFetch';
 
 const CAMPAIGN_NAME = 'MCS Autopilot — Sioux Falls';
@@ -241,6 +243,16 @@ export async function processAutopilotQueue({
     .eq('id', items[0].campaign_id)
     .single();
   if (campaignError) throw campaignError;
+  let selectedMailbox = null;
+  try {
+    selectedMailbox = await getSelectedMailboxConnection(accountId);
+  } catch {
+    selectedMailbox = null;
+  }
+  const senderIdentity = await getWorkspaceSenderIdentity(accountId).catch(() => null);
+  const outreachIdentity = senderMessageOptions(senderIdentity || {}, {
+    postalAddress: senderIdentity?.mailing_address || process.env.MCS_POSTAL_ADDRESS || '',
+  });
 
   const results = [];
   for (const item of items) {
@@ -272,15 +284,16 @@ export async function processAutopilotQueue({
         continue;
       }
 
+      if (!selectedMailbox?.email) {
+        throw new Error('Connect and explicitly choose a Gmail or Microsoft mailbox before generating outreach drafts. FluxOne will not use an inaccurate sender identity.');
+      }
       const recipient = contacts.find((contact) => contact.source !== 'hunter')?.email || contacts[0]?.email || lead.email;
       const generated = generateMessage(lead, {
         tone: 'professional',
         angle: 'specificService',
         messageType: 'initial',
-        senderName: 'James',
-        senderBusiness: 'Minor Cleaning Service',
+        ...outreachIdentity,
         senderCity: 'Sioux Falls',
-        postalAddress: process.env.MCS_POSTAL_ADDRESS || '',
       });
       await setQueueStatus(service, item, { status: 'drafting', stage: 'draft', last_error: null });
       const draftPayload = {
@@ -292,7 +305,7 @@ export async function processAutopilotQueue({
         template_id: 'autopilot_mcs',
         status: 'draft',
         recipient_email: recipient || '',
-        sender_email: 'contact@minorcleaningservices.com',
+        sender_email: selectedMailbox.email,
         direction: 'outbound',
         provider: 'manual',
         created_by: userId,

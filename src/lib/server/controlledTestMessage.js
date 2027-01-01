@@ -1,5 +1,6 @@
 import { getServiceSupabase } from '@/lib/server/microsoftGraph';
 import { getSelectedMailboxConnection } from '@/lib/server/mailboxProviders';
+import { getWorkspaceSenderIdentity, senderSignature } from '@/lib/server/senderIdentity';
 
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
@@ -106,21 +107,21 @@ export async function prepareControlledTestMessage({ accountId, userId, recipien
     lead = insertedLead.data;
   }
 
-  const postalAddress = String(process.env.MCS_POSTAL_ADDRESS || '').trim();
+  const senderIdentity = await getWorkspaceSenderIdentity(accountId).catch(() => null);
+  const postalAddress = String(senderIdentity?.mailing_address || process.env.MCS_POSTAL_ADDRESS || '').trim();
+  const companyName = senderIdentity?.company_name || 'Minor Cleaning Service LLC';
   const bodyLines = [
     'Hi,',
     '',
-    'This is a controlled FluxOne mailbox verification message for Minor Cleaning Service LLC. It is not sales outreach to a prospect.',
+    `This is a controlled FluxOne mailbox verification message for ${companyName}. It is not sales outreach to a prospect.`,
     '',
     'The attached PDF verifies that a small attachment can be carried through the durable message workflow.',
     '',
-    'James',
-    'Minor Cleaning Service LLC',
-    'Sioux Falls, SD',
+    ...senderSignature(senderIdentity || {}).split('\n'),
     '',
   ];
-  if (postalAddress) bodyLines.push(`Minor Cleaning Service LLC, ${postalAddress}`);
-  bodyLines.push('If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.');
+  if (postalAddress) bodyLines.push(`${companyName}, ${postalAddress}`);
+  bodyLines.push(senderIdentity?.opt_out_text || 'If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.');
 
   const pdfBase64 = controlledTestPdfBase64();
   const attachment = {

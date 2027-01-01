@@ -146,7 +146,7 @@ const EMAIL_TEMPLATES = [
     subject: 'Cleaning Services for {{businessName}}',
     body: `{{greeting}}
 
-My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
 
 We provide commercial cleaning{{#city}} throughout {{city}}{{/city}} and work with property managers and apartment communities for:
 
@@ -163,8 +163,7 @@ If you have a property that needs service, send me the location and what you're 
 
 Thank you,
 
-James Minor
-Owner | Minor Cleaning Service LLC`,
+`,
   },
   {
     id: 'mcs-apartments',
@@ -174,7 +173,7 @@ Owner | Minor Cleaning Service LLC`,
     subject: 'Cleaning Services for {{businessName}}',
     body: `{{greeting}}
 
-My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
 
 We work with apartment communities and property teams{{#city}} throughout {{city}}{{/city}} and can help with:
 
@@ -192,8 +191,7 @@ Feel free to send me the property location and what you're looking to have clean
 
 Thank you,
 
-James Minor
-Owner | Minor Cleaning Service LLC`,
+`,
   },
   {
     id: 'mcs-construction',
@@ -203,7 +201,7 @@ Owner | Minor Cleaning Service LLC`,
     subject: 'Post-Construction Cleaning for {{businessName}}',
     body: `{{greeting}}
 
-My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming projects that need post-construction cleaning.
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out to see if {{businessName}} has any current or upcoming projects that need post-construction cleaning.
 
 We provide cleaning support for contractors and construction teams, including:
 
@@ -220,8 +218,7 @@ If you have a project coming up, feel free to send over the location, approximat
 
 Thank you,
 
-James Minor
-Owner | Minor Cleaning Service LLC`,
+`,
   },
   {
     id: 'mcs-professionalOffice',
@@ -231,7 +228,7 @@ Owner | Minor Cleaning Service LLC`,
     subject: 'Cleaning Services for {{businessName}}',
     body: `{{greeting}}
 
-My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current cleaning needs or is considering another cleaning provider.
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out to see if {{businessName}} has any current cleaning needs or is considering another cleaning provider.
 
 We provide recurring commercial cleaning{{#city}} throughout {{city}}{{/city}}, including:
 
@@ -248,8 +245,7 @@ If you're currently looking for service, I'd be happy to stop by for a walkthrou
 
 Thank you,
 
-James Minor
-Owner | Minor Cleaning Service LLC`,
+`,
   },
   {
     id: 'mcs-dentalMedical',
@@ -259,7 +255,7 @@ Owner | Minor Cleaning Service LLC`,
     subject: 'Cleaning Services for {{businessName}}',
     body: `{{greeting}}
 
-My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
 
 We provide recurring commercial cleaning{{#city}} throughout {{city}}{{/city}} and can build a schedule around your office hours and facility needs.
 
@@ -269,8 +265,7 @@ If you're considering a new cleaning company or would simply like another provid
 
 Thank you,
 
-James Minor
-Owner | Minor Cleaning Service LLC`,
+`,
   },
   {
     id: 'mcs-retailShowroom',
@@ -280,7 +275,7 @@ Owner | Minor Cleaning Service LLC`,
     subject: 'Cleaning Services for {{businessName}}',
     body: `{{greeting}}
 
-My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current cleaning needs.
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out to see if {{businessName}} has any current cleaning needs.
 
 We provide recurring commercial cleaning for businesses{{#city}} throughout {{city}}{{/city}}, including:
 
@@ -298,8 +293,7 @@ If you're looking for cleaning service, I'd be happy to stop by, learn what you 
 
 Thank you,
 
-James Minor
-Owner | Minor Cleaning Service LLC`,
+`,
   },
   {
     id: 'mcs-church',
@@ -309,7 +303,7 @@ Owner | Minor Cleaning Service LLC`,
     subject: 'Cleaning Services for {{businessName}}',
     body: `{{greeting}}
 
-My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
 
 We provide cleaning for churches and facilities{{#city}} throughout {{city}}{{/city}}, including:
 
@@ -327,8 +321,7 @@ If you're currently looking for cleaning help, I'd be happy to schedule a walkth
 
 Thank you,
 
-James Minor
-Owner | Minor Cleaning Service LLC`,
+`,
   },
   {
     id: 'mcs-universal',
@@ -338,7 +331,7 @@ Owner | Minor Cleaning Service LLC`,
     subject: 'Cleaning Services for {{businessName}}',
     body: `{{greeting}}
 
-My name is James, owner of Minor Cleaning Service. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out to see if {{businessName}} has any current or upcoming cleaning needs.
 
 We provide commercial cleaning{{#city}} throughout {{city}}{{/city}} and can help with recurring service, deep cleaning, move-outs, additional coverage, and other facility cleaning needs.
 
@@ -348,8 +341,7 @@ Thank you for your time, and I hope we have an opportunity to work together.
 
 Best,
 
-James Minor
-Owner | Minor Cleaning Service LLC`,
+`,
   },
   {
     id: 'mcs-followup1',
@@ -363,9 +355,7 @@ I wanted to follow up on my previous email and see if {{businessName}} has any c
 
 If you're looking for service or would like an additional cleaning company to have on file, I'd be happy to provide an estimate.
 
-Thank you,
-
-James`,
+Thank you,`,
   },
   {
     id: 'mcs-followup2',
@@ -381,9 +371,7 @@ We currently have availability for additional commercial cleaning work{{#city}} 
 
 Feel free to reach out anytime if something comes up.
 
-Thank you,
-
-James`,
+Thank you,`,
   },
 ];
 
@@ -832,7 +820,10 @@ function fillTemplate(template, lead, options = {}) {
     .replace(/{{firstName}}/g, firstName)
     .replace(/{{businessName}}/g, businessName)
     .replace(/{{senderName}}/g, options.senderName || 'James')
+    .replace(/{{senderFirstName}}/g, options.senderFirstName || String(options.senderName || 'James').split(/\s+/)[0] || 'James')
     .replace(/{{senderBusiness}}/g, options.senderBusiness || 'Minor Cleaning Service')
+    .replace(/{{senderBusinessLegal}}/g, options.senderBusinessLegal || options.senderBusiness || 'Minor Cleaning Service LLC')
+    .replace(/{{senderTitle}}/g, options.senderTitle || 'Owner')
     .replace(/{{senderCity}}/g, options.senderCity || city || '');
 
   // Remove any unresolved placeholder so it never reaches a recipient
@@ -887,10 +878,20 @@ export function generateMessage(leadInput, rawOptions = {}) {
       body = trimToWordCount(body, 50);
     }
   } else {
+    const legalBusiness = options.senderBusinessLegal || options.senderBusiness || 'Minor Cleaning Service LLC';
+    const signature = String(options.signature || [
+      options.senderName || 'James Minor',
+      `${options.senderTitle || 'Owner'} | ${legalBusiness}`,
+      options.senderPhone || '',
+      options.senderWebsite || '',
+    ].filter(Boolean).join('\n')).trim();
     const footer = [];
-    if (options.postalAddress) footer.push(`Minor Cleaning Service LLC, ${options.postalAddress}`);
-    footer.push('If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.');
-    body = `${body}\n\n${footer.join('\n')}`;
+    if (options.postalAddress) footer.push(`${legalBusiness}, ${options.postalAddress}`);
+    footer.push(options.optOutText || 'If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.');
+    const bodyParts = [body.trim()];
+    if (signature && !body.includes(signature)) bodyParts.push(signature);
+    bodyParts.push(footer.join('\n'));
+    body = bodyParts.filter(Boolean).join('\n\n');
   }
 
   return {

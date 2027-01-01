@@ -13,11 +13,16 @@ export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState('profile');
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
-    businessName: 'Minor Cleaning Service',
+    displayName: 'James Minor',
+    jobTitle: 'Owner',
+    businessName: 'Minor Cleaning Service LLC',
     email: 'contact@minorcleaningservices.com',
+    replyToEmail: 'contact@minorcleaningservices.com',
     phone: '(605) 940-8363',
     address: '',
-    website: 'https://minorcleaningservices.com/',
+    website: 'minorcleaningservices.com',
+    emailSignature: '',
+    optOutText: 'If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.',
     description: 'Professional cleaning services for commercial and residential properties'
   });
 
@@ -46,6 +51,30 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const loadWorkspaceSettings = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/settings/workspace');
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || 'Could not load sender identity.');
+      const settings = body.settings || {};
+      setFormData((current) => ({
+        ...current,
+        displayName: settings.display_name || current.displayName,
+        jobTitle: settings.job_title || current.jobTitle,
+        businessName: settings.company_name || current.businessName,
+        email: settings.business_email || current.email,
+        replyToEmail: settings.reply_to_email || settings.business_email || current.replyToEmail,
+        phone: settings.business_phone || current.phone,
+        address: settings.mailing_address || current.address,
+        website: settings.website || current.website,
+        emailSignature: settings.email_signature || '',
+        optOutText: settings.opt_out_text || current.optOutText,
+      }));
+    } catch (error) {
+      console.error('Could not load workspace sender identity:', error);
+    }
+  }, []);
+
   const handleImportBrowserData = async () => {
     setImporting(true);
     setImportResult(null);
@@ -62,9 +91,25 @@ export default function SettingsPage() {
   const handleSave = async (section) => {
     setLoading(true);
     try {
-      await new Promise(resolve => setTimeout(resolve, 500));
-      // Save to localStorage
       if (section === 'profile') {
+        const response = await authFetch('/api/settings/workspace', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            display_name: formData.displayName,
+            job_title: formData.jobTitle,
+            company_name: formData.businessName,
+            business_email: formData.email,
+            reply_to_email: formData.replyToEmail,
+            business_phone: formData.phone,
+            website: formData.website,
+            mailing_address: formData.address,
+            email_signature: formData.emailSignature,
+            opt_out_text: formData.optOutText,
+          }),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || 'Could not save sender identity.');
         localStorage.setItem('fluxone_business_profile', JSON.stringify(formData));
       } else if (section === 'general') {
         localStorage.setItem('fluxone_general_settings', JSON.stringify(generalSettings));
@@ -72,7 +117,7 @@ export default function SettingsPage() {
       alert(`${section.charAt(0).toUpperCase() + section.slice(1)} settings saved successfully!`);
     } catch (error) {
       console.error('Error saving settings:', error);
-      alert('Error saving settings');
+      alert(error.message || 'Error saving settings');
     } finally {
       setLoading(false);
     }
@@ -82,15 +127,16 @@ export default function SettingsPage() {
     const frame = window.requestAnimationFrame(() => {
       // Load saved settings from localStorage
       const savedProfile = JSON.parse(localStorage.getItem('fluxone_business_profile') || 'null');
-      if (savedProfile) setFormData(savedProfile);
+      if (savedProfile) setFormData((current) => ({ ...current, ...savedProfile }));
       const savedGeneral = JSON.parse(localStorage.getItem('fluxone_general_settings') || 'null');
       if (savedGeneral) setGeneralSettings(savedGeneral);
       localStorage.removeItem('fluxone_integrations');
       setBrowserData(scanBrowserData());
+      loadWorkspaceSettings();
       if (isAdmin) loadIntegrationStatus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isAdmin, loadIntegrationStatus]);
+  }, [isAdmin, loadIntegrationStatus, loadWorkspaceSettings]);
 
   const handleDeleteAllLeads = async () => {
     if (!confirm('Are you sure you want to delete ALL leads?')) return;
@@ -191,6 +237,31 @@ export default function SettingsPage() {
                       <div className="grid grid-cols-2" style={{ gap: '20px' }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                            Sender Display Name
+                          </label>
+                          <input
+                            type="text"
+                            value={formData.displayName}
+                            onChange={(e) => setFormData({...formData, displayName: e.target.value})}
+                            className="input"
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                            Job Title
+                          </label>
+                          <input
+                            type="text"
+                            value={formData.jobTitle}
+                            onChange={(e) => setFormData({...formData, jobTitle: e.target.value})}
+                            className="input"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2" style={{ gap: '20px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
                             Business Name
                           </label>
                           <input
@@ -214,6 +285,17 @@ export default function SettingsPage() {
                       </div>
                       
                       <div className="grid grid-cols-2" style={{ gap: '20px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                            Reply-to Email
+                          </label>
+                          <input
+                            type="email"
+                            value={formData.replyToEmail}
+                            onChange={(e) => setFormData({...formData, replyToEmail: e.target.value})}
+                            className="input"
+                          />
+                        </div>
                         <div>
                           <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
                             Phone
@@ -240,13 +322,39 @@ export default function SettingsPage() {
                       
                       <div>
                         <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
-                          Address
+                          Business mailing address required for commercial email
                         </label>
                         <input
                           type="text"
                           value={formData.address}
                           onChange={(e) => setFormData({...formData, address: e.target.value})}
                           className="input"
+                          placeholder="3600 S Broek Dr, Unit 2, Sioux Falls, SD 57106"
+                        />
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                          Email signature (leave blank to use the automatic signature)
+                        </label>
+                        <textarea
+                          value={formData.emailSignature}
+                          onChange={(e) => setFormData({...formData, emailSignature: e.target.value})}
+                          className="textarea"
+                          rows={5}
+                          placeholder={`${formData.displayName}\n${formData.jobTitle} | ${formData.businessName}\n${formData.phone}\n${formData.website}`}
+                        />
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                          Commercial email opt-out language
+                        </label>
+                        <textarea
+                          value={formData.optOutText}
+                          onChange={(e) => setFormData({...formData, optOutText: e.target.value})}
+                          className="textarea"
+                          rows={3}
                         />
                       </div>
                       

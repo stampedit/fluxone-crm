@@ -1,5 +1,6 @@
 import { generateMessage } from '@/services/messageGenerator';
 import { getServiceSupabase } from '@/lib/server/microsoftGraph';
+import { getWorkspaceSenderIdentity, senderMessageOptions } from '@/lib/server/senderIdentity';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -21,6 +22,10 @@ const relevantReplyExists = (replies, messageId) => replies.some((reply) => repl
 export async function prepareDueFollowUps({ accountId, userId, limit = 10 }) {
   const service = getServiceSupabase();
   const max = Math.min(Math.max(Number(limit) || 10, 1), 25);
+  const senderIdentity = await getWorkspaceSenderIdentity(accountId).catch(() => null);
+  const outreachIdentity = senderMessageOptions(senderIdentity || {}, {
+    postalAddress: senderIdentity?.mailing_address || process.env.MCS_POSTAL_ADDRESS || '',
+  });
   const [{ data: originals, error: originalError }, { data: campaigns, error: campaignError }, { data: suppressions, error: suppressionError }, { data: replies, error: replyError }, { data: leads, error: leadError }] = await Promise.all([
     service.from('lead_messages').select('*').eq('account_id', accountId).in('status', ['provider_accepted', 'sent']).eq('direction', 'outbound').is('parent_message_id', null).order('provider_accepted_at', { ascending: true }).limit(100),
     service.from('lead_campaigns').select('*').eq('account_id', accountId),
@@ -60,10 +65,8 @@ export async function prepareDueFollowUps({ accountId, userId, limit = 10 }) {
       tone: 'professional',
       angle: 'specificService',
       messageType: `followup${Math.min(nextNumber, 3)}`,
-      senderName: 'James',
-      senderBusiness: 'Minor Cleaning Service',
+      ...outreachIdentity,
       senderCity: 'Sioux Falls',
-      postalAddress: process.env.MCS_POSTAL_ADDRESS || '',
     });
     const { data: followUp, error: insertError } = await service
       .from('lead_messages')

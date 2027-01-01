@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import AuthGuard from '@/components/AuthGuard';
 import Navigation from '@/components/Navigation';
@@ -75,6 +75,8 @@ function MessagesContent() {
   const [selectedLead, setSelectedLead] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
   const [mailbox, setMailbox] = useState({ connected: false, status: 'loading', legacyEnabled: false });
+  const [senderSettings, setSenderSettings] = useState(null);
+  const senderSettingsRef = useRef(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState(MESSAGE_TEMPLATES[0]?.id || 'mcs-universal');
@@ -104,16 +106,35 @@ function MessagesContent() {
     window.setTimeout(() => setNotice(null), 7000);
   };
 
-  const generationDefaults = (lead) => ({
-    tone,
-    angle,
-    messageType,
-    senderName: currentUser?.name || 'James',
-    senderBusiness: currentUser?.account?.name || 'Minor Cleaning Service',
-    senderCity: lead?.city || lead?.state || '',
-    clientBusiness: '',
-    variation: 1,
-  });
+  const generationDefaults = (lead) => {
+    const settings = senderSettingsRef.current || senderSettings || {};
+    const displayName = settings.display_name || currentUser?.name || 'James Minor';
+    const companyName = settings.company_name || currentUser?.account?.name || 'Minor Cleaning Service LLC';
+    const signature = settings.email_signature || [
+      displayName,
+      `${settings.job_title || 'Owner'} | ${companyName}`,
+      settings.business_phone || '',
+      settings.website || '',
+    ].filter(Boolean).join('\n');
+    return {
+      tone,
+      angle,
+      messageType,
+      senderName: displayName,
+      senderFirstName: displayName.split(/\s+/)[0],
+      senderTitle: settings.job_title || 'Owner',
+      senderBusiness: companyName.replace(/\s+LLC$/i, ''),
+      senderBusinessLegal: companyName,
+      senderPhone: settings.business_phone || '',
+      senderWebsite: settings.website || '',
+      signature,
+      postalAddress: settings.mailing_address || '',
+      optOutText: settings.opt_out_text || '',
+      senderCity: lead?.city || lead?.state || '',
+      clientBusiness: '',
+      variation: 1,
+    };
+  };
 
   const applyGeneratedMessage = (result, options) => {
     setSubject(result.subject || '');
@@ -162,6 +183,17 @@ function MessagesContent() {
       const normalizedLeads = Array.isArray(leadRows) ? leadRows : [];
       setLeads(normalizedLeads);
       setMessages(Array.isArray(messageRows) ? messageRows : []);
+
+      try {
+        const settingsResponse = await authFetch('/api/settings/workspace');
+        const settingsPayload = await settingsResponse.json();
+        if (settingsResponse.ok) {
+          senderSettingsRef.current = settingsPayload.settings || null;
+          setSenderSettings(settingsPayload.settings || null);
+        }
+      } catch (error) {
+        console.error('Could not load sender identity settings:', error);
+      }
 
       try {
         const response = await authFetch('/api/integrations/mailbox/status');
@@ -324,7 +356,7 @@ function MessagesContent() {
       return;
     }
     if (!mailboxSendable) {
-      showNotice('error', 'Connect Microsoft 365 before sending. Open Integrations to reconnect the business mailbox.');
+      showNotice('error', 'Connect and choose a Gmail or Microsoft mailbox before sending. Open Integrations to repair the business mailbox.');
       return;
     }
     if (!subject.trim() || !body.trim()) {
@@ -492,7 +524,7 @@ function MessagesContent() {
                           </div>
                           <div className="mailbox-status">
                             <span className={mailbox.connected ? 'badge badge-success' : mailbox.legacyEnabled ? 'badge badge-warning' : 'badge badge-danger'}>
-                              {mailbox.connected ? 'Microsoft 365 connected' : mailbox.legacyEnabled ? 'Legacy fallback enabled' : 'Mailbox disconnected'}
+                              {mailbox.connected ? `${mailbox.provider === 'gmail' ? 'Gmail' : 'Microsoft 365'} connected` : mailbox.legacyEnabled ? 'Legacy fallback enabled' : 'Mailbox disconnected'}
                             </span>
                             <button type="button" className="btn btn-outline btn-sm" onClick={() => router.push('/integrations')}>
                               Integrations
