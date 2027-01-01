@@ -539,6 +539,22 @@ export const getLeadTimeline = async (leadId) => {
   })
 }
 
+// Workspace-wide reply summaries used for template performance reporting. These
+// rows are already scoped by workspace RLS and intentionally omit raw bodies.
+export const getOutreachReplySummaries = async () => {
+  const accountId = requireAccountId('load outreach replies')
+  return run('load outreach replies', async () => {
+    const { data, error } = await supabase
+      .from('outreach_replies')
+      .select('id,lead_id,original_message_id,classification,disposition,received_at,provider')
+      .eq('account_id', accountId)
+      .order('received_at', { ascending: false })
+      .limit(1000)
+    if (error) throw error
+    return data || []
+  })
+}
+
 // DASHBOARD STATS
 export const getDashboardStats = async () => {
   const accountId = requireAccountId('load dashboard stats')

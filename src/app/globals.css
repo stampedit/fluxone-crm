@@ -1676,6 +1676,65 @@ body[data-device="mobile"] .card-body h3 {
   color: #fff;
 }
 
+.template-performance {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+}
+
+.template-performance-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 10px;
+}
+
+.template-performance-heading span,
+.template-performance-row span {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.template-performance-list {
+  display: grid;
+  gap: 8px;
+}
+
+.template-performance-row {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.template-performance-row > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.template-performance-row strong {
+  font-size: 12px;
+}
+
+.template-performance-rates {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.template-performance-rates span {
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
 .composer-textarea {
   font-size: 14px;
   line-height: 1.65;

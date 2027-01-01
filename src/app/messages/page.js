@@ -17,7 +17,7 @@ import {
   regenerate as regenerateMessage,
   shorten as shortenMessage,
 } from '@/services/messageGenerator';
-import { getLeads, getMessageRecords, saveMessageDraft, updateLead } from '@/services/supabaseService';
+import { getLeads, getMessageRecords, getOutreachReplySummaries, saveMessageDraft, updateLead } from '@/services/supabaseService';
 
 const MESSAGE_TEMPLATES = getMessagePresets();
 const TONES = ['professional', 'conversational', 'direct', 'networking', 'ultraShort'];
@@ -72,6 +72,7 @@ function MessagesContent() {
   const [loading, setLoading] = useState(true);
   const [leads, setLeads] = useState([]);
   const [messages, setMessages] = useState([]);
+  const [replySummaries, setReplySummaries] = useState([]);
   const [selectedLead, setSelectedLead] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
   const [mailbox, setMailbox] = useState({ connected: false, status: 'loading', legacyEnabled: false });
@@ -173,16 +174,21 @@ function MessagesContent() {
       const user = getCurrentUser();
       setCurrentUser(user);
 
-      const [leadRows, messageRows] = await Promise.all([
+      const [leadRows, messageRows, replyRows] = await Promise.all([
         getLeads(),
         getMessageRecords().catch((error) => {
           console.error('Could not load durable messages:', error);
+          return [];
+        }),
+        getOutreachReplySummaries().catch((error) => {
+          console.error('Could not load outreach replies:', error);
           return [];
         }),
       ]);
       const normalizedLeads = Array.isArray(leadRows) ? leadRows : [];
       setLeads(normalizedLeads);
       setMessages(Array.isArray(messageRows) ? messageRows : []);
+      setReplySummaries(Array.isArray(replyRows) ? replyRows : []);
 
       try {
         const settingsResponse = await authFetch('/api/settings/workspace');
@@ -252,6 +258,50 @@ function MessagesContent() {
   const selectedScheduledMessages = selectedLeadMessages.filter((message) => message.status === 'scheduled');
   const sentCount = messages.filter((message) => ['sent', 'provider_accepted'].includes(message.status)).length;
   const failedCount = messages.filter((message) => message.status === 'failed').length;
+
+  const templatePerformance = useMemo(() => {
+    const performance = {};
+    const messageById = new Map(messages.map((message) => [message.id, message]));
+    for (const message of messages) {
+      if (message.direction === 'inbound') continue;
+      const key = message.template_id || 'custom';
+      if (!performance[key]) {
+        performance[key] = {
+          id: key,
+          name: MESSAGE_TEMPLATES.find((template) => template.id === key)?.name || (key === 'custom' ? 'Custom message' : key),
+          total: 0,
+          sent: 0,
+          failed: 0,
+          replies: 0,
+          positive: 0,
+        };
+      }
+      performance[key].total += 1;
+      if (['sent', 'provider_accepted'].includes(message.status)) performance[key].sent += 1;
+      if (['failed', 'delivery_uncertain'].includes(message.status)) performance[key].failed += 1;
+    }
+
+    const countedMessages = new Set();
+    for (const reply of replySummaries) {
+      const original = reply.original_message_id ? messageById.get(reply.original_message_id) : null;
+      if (!original || countedMessages.has(original.id)) continue;
+      const key = original.template_id || 'custom';
+      if (!performance[key]) continue;
+      countedMessages.add(original.id);
+      performance[key].replies += 1;
+      if (['interested', 'requested_information', 'requested_walkthrough'].includes(reply.classification)) {
+        performance[key].positive += 1;
+      }
+    }
+
+    return Object.values(performance)
+      .map((row) => ({
+        ...row,
+        responseRate: row.sent ? Math.round((row.replies / row.sent) * 100) : 0,
+        positiveRate: row.sent ? Math.round((row.positive / row.sent) * 100) : 0,
+      }))
+      .sort((a, b) => b.sent - a.sent || b.replies - a.replies || a.name.localeCompare(b.name));
+  }, [messages, replySummaries]);
 
   const updateMessageInState = (record) => {
     if (!record?.id) return;
@@ -562,6 +612,29 @@ function MessagesContent() {
                           ))}
                         </div>
 
+                        {templatePerformance.length > 0 && (
+                          <div className="template-performance" aria-label="Template performance">
+                            <div className="template-performance-heading">
+                              <strong>Template performance</strong>
+                              <span>Measured from durable sends and matched replies. Positive means interested, requested information, or requested walkthrough.</span>
+                            </div>
+                            <div className="template-performance-list">
+                              {templatePerformance.slice(0, 5).map((row) => (
+                                <div className="template-performance-row" key={row.id}>
+                                  <div>
+                                    <strong>{row.name}</strong>
+                                    <span>{row.sent} sent · {row.replies} replies</span>
+                                  </div>
+                                  <div className="template-performance-rates">
+                                    <span>{row.responseRate}% response</span>
+                                    <span>{row.positiveRate}% positive</span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                         <div className="field-row">
                           <label htmlFor="message-body">Message</label>
                           <textarea
@@ -626,7 +699,7 @@ function MessagesContent() {
                             className="btn btn-primary composer-send"
                             onClick={handleSendEmail}
                             disabled={sending || !selectedLead.email || !mailboxSendable}
-                            title={!mailboxSendable ? 'Connect Microsoft 365 before sending.' : ''}
+                            title={!mailboxSendable ? 'Connect Gmail or Microsoft 365 before sending.' : ''}
                           >
                             {sending ? 'Sending...' : 'Approve & send'}
                           </button>

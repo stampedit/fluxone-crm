@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PIPELINE_STAGES, isClosedPipelineStatus, normalizePipelineStatus } from '@/lib/salesPipeline';
 import { normalizeSenderIdentity, senderMessageOptions, senderSignature, validateSenderIdentityPatch } from '@/lib/server/senderIdentity';
 import { AGENT_ACTIONS, agentActionNames } from '@/lib/server/agentActions';
+import { generateMessage, getMessagePresets } from '@/services/messageGenerator';
 
 describe('customer acquisition pipeline normalization', () => {
   it('defines exactly the required ten owner-facing stages', () => {
@@ -108,5 +109,49 @@ describe('lead discovery qualification and dedupe helpers', () => {
       'email:office@example.com',
       'business:example properties|100 main st|sioux falls|sd',
     ]);
+  });
+});
+
+
+describe('expanded outreach template library', () => {
+  const options = {
+    senderName: 'James Minor',
+    senderFirstName: 'James',
+    senderTitle: 'Owner',
+    senderBusiness: 'Minor Cleaning Service',
+    senderBusinessLegal: 'Minor Cleaning Service LLC',
+    senderPhone: '(605) 940-8363',
+    senderWebsite: 'minorcleaningservices.com',
+    senderCity: 'Sioux Falls',
+    postalAddress: '3600 S Broek Dr, Unit 2, Sioux Falls, SD 57106',
+  };
+
+  it('adapts initial outreach to industrial and automotive industries', () => {
+    const warehouse = generateMessage({ business_name: 'ABC Warehouse', industry: 'warehouse', city: 'Sioux Falls' }, options);
+    expect(warehouse.body).toContain('warehouse, production-area and office cleaning');
+    expect(warehouse.body).toContain('warehouses and industrial facilities');
+
+    const dealership = generateMessage({ business_name: 'ABC Autos', industry: 'car dealership', city: 'Sioux Falls' }, options);
+    expect(dealership.body).toContain('showroom, service-lane and customer-area cleaning');
+    expect(dealership.body).not.toContain('{{');
+  });
+
+  it('provides direct, walkthrough, backup, final, response, proposal and re-engagement templates', () => {
+    const presets = getMessagePresets().map((preset) => preset.messageType);
+    for (const type of ['shortDirect', 'walkthroughInvite', 'backupOffer', 'followup3', 'interestedResponse', 'walkthroughConfirmation', 'proposalFollowup', 'reengagement']) {
+      expect(presets).toContain(type);
+      const generated = generateMessage({ business_name: 'Example Properties', contact_name: 'Sam Lee', industry: 'office', city: 'Sioux Falls' }, { ...options, messageType: type });
+      expect(generated.subject.length).toBeGreaterThan(4);
+      expect(generated.body).not.toContain('{{');
+      expect(generated.body).toContain('James Minor');
+      expect(generated.body).toContain('Minor Cleaning Service LLC, 3600 S Broek Dr');
+      expect(generated.body).toContain('reply "no thanks"');
+    }
+  });
+
+  it('does not duplicate the configured signature when templates already end cleanly', () => {
+    const generated = generateMessage({ business_name: 'Example Properties', industry: 'office', city: 'Sioux Falls' }, { ...options, messageType: 'shortDirect' });
+    expect(generated.body.match(/James Minor/g)?.length).toBeGreaterThan(0);
+    expect(generated.body.match(/Owner \| Minor Cleaning Service LLC/g)?.length).toBe(1);
   });
 });

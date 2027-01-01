@@ -4,7 +4,7 @@
 
 const TONES = ['conversational', 'direct', 'networking', 'professional', 'ultraShort'];
 const ANGLES = ['whoHandlesThis', 'localIntro', 'specificService', 'contractor', 'networking'];
-const MESSAGE_TYPES = ['initial', 'followup1', 'followup2', 'followup3', 'linkedin'];
+const MESSAGE_TYPES = ['initial', 'shortDirect', 'walkthroughInvite', 'backupOffer', 'followup1', 'followup2', 'followup3', 'interestedResponse', 'walkthroughConfirmation', 'proposalFollowup', 'reengagement', 'linkedin'];
 
 const INDUSTRY_KEYWORDS = {
   property_management: ['property management', 'property manager', 'real estate', 'realtor', 'realty', 'property group', 'apartment management', 'leasing', 'residential property management'],
@@ -14,7 +14,13 @@ const INDUSTRY_KEYWORDS = {
   dental: ['dental', 'dentist', 'dentistry', 'orthodontist', 'oral surgeon', 'dental office', 'dental clinic'],
   medical: ['medical', 'doctor', 'clinic', 'health', 'physician', 'urgent care', 'medical office', 'healthcare', 'primary care'],
   office: ['office', 'law firm', 'attorney', 'accounting', 'cpa', 'consulting', 'financial', 'insurance', 'professional', 'legal services', 'marketing agency', 'technology'],
-  retail: ['retail', 'store', 'shop', 'showroom', 'dealership', 'car dealer', 'auto sales', 'restaurant', 'cafe', 'salon', 'gym', 'fitness', 'boutique', 'supermarket', 'grocery', 'mall', 'coffee shop', 'bar', 'spa'],
+  retail: ['retail', 'store', 'shop', 'showroom', 'salon', 'boutique', 'supermarket', 'grocery', 'mall', 'spa'],
+  automotive: ['automotive dealership', 'car dealership', 'auto dealership', 'car dealer', 'auto sales', 'vehicle showroom', 'automobile dealer'],
+  industrial: ['manufacturing', 'industrial', 'warehouse', 'distribution center', 'logistics', 'factory', 'production facility', 'fulfillment'],
+  fitness: ['fitness center', 'gym', 'health club', 'athletic club', 'training center', 'yoga studio', 'fitness'],
+  restaurant: ['restaurant', 'cafe', 'coffee shop', 'bar and grill', 'dining', 'food service', 'bakery'],
+  financial: ['bank', 'credit union', 'financial institution', 'financial services', 'wealth management'],
+  education: ['school', 'academy', 'educational facility', 'learning center', 'college', 'university', 'daycare', 'training school'],
   church: ['church', 'religious', 'ministry', 'faith', 'fellowship', 'worship', 'parish', 'congregation'],
   property_service: ['property service', 'facility', 'facilities', 'maintenance', 'janitorial', 'cleaning service', 'property care', 'management company', 'building maintenance'],
   general: [],
@@ -344,6 +350,146 @@ Best,
 `,
   },
   {
+    id: 'mcs-industryAdaptive',
+    name: 'Industry-adaptive introduction',
+    industries: ['automotive', 'industrial', 'fitness', 'restaurant', 'financial', 'education'],
+    messageType: 'initial',
+    subject: 'Cleaning at {{businessName}}',
+    body: `{{greeting}}
+
+My name is {{senderFirstName}}, owner of {{senderBusiness}}, a local commercial cleaning company{{#city}} serving {{city}}{{/city}}.
+
+I wanted to see if you're currently satisfied with your cleaning service or would be open to having another option available. We provide {{serviceMention}} for {{industryLabel}}, with scheduling built around the way your facility is used.
+
+I'd be happy to stop by for a quick walkthrough and provide a straightforward quote.
+
+Thanks,
+
+`,
+  },
+  {
+    id: 'mcs-shortDirect',
+    name: 'Short direct outreach',
+    industries: [],
+    messageType: 'shortDirect',
+    subject: 'Cleaning at {{businessName}}',
+    body: `{{greeting}}
+
+My name is {{senderFirstName}}, owner of {{senderBusiness}}{{ifSenderCity}} in {{senderCity}}{{/ifSenderCity}}. I wanted to ask who handles cleaning at {{businessName}}.
+
+If you use an outside cleaning company — or need one for backup or additional coverage — I'd be glad to be another option.
+
+Who would be the best person to speak with?
+
+Thanks,`,
+  },
+  {
+    id: 'mcs-walkthroughInvite',
+    name: 'Walkthrough or quote invitation',
+    industries: [],
+    messageType: 'walkthroughInvite',
+    subject: 'Walkthrough at {{businessName}}?',
+    body: `{{greeting}}
+
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. I'm reaching out because cleaning needs can be hard to price accurately without seeing the space.
+
+If {{businessName}} is considering cleaning service now or later this year, I'd be happy to stop by for a quick walkthrough and provide a straightforward quote based on the actual scope.
+
+Would a short walkthrough be useful?
+
+Thanks,`,
+  },
+  {
+    id: 'mcs-backupOffer',
+    name: 'Backup cleaning company offer',
+    industries: [],
+    messageType: 'backupOffer',
+    subject: 'Backup cleaning option for {{businessName}}',
+    body: `{{greeting}}
+
+My name is {{senderFirstName}}, owner of {{senderBusiness}}. Even if your current cleaning arrangement is working, some businesses like having another local company on file for additional coverage, deep cleaning, move-outs, or unexpected gaps.
+
+If that would be useful for {{businessName}}, I'd be happy to learn what you have in place and where another option could help.
+
+Would it make sense to keep our information on file?
+
+Thanks,`,
+  },
+  {
+    id: 'mcs-followup3',
+    name: 'Final check-in',
+    industries: [],
+    messageType: 'followup3',
+    subject: 'Re: Cleaning at {{businessName}}',
+    body: `{{greeting}}
+
+I'll close the loop here. I just wanted to make sure my note about cleaning service for {{businessName}} reached the right person.
+
+If cleaning is already handled, no problem. If another local option would help now or later, feel free to reply and I'll be happy to help.
+
+Thanks,`,
+  },
+  {
+    id: 'mcs-interestedResponse',
+    name: 'Interested prospect response',
+    industries: [],
+    messageType: 'interestedResponse',
+    subject: 'Re: Cleaning at {{businessName}}',
+    body: `{{greeting}}
+
+Thanks for your interest. The easiest next step is usually a short walkthrough so I can understand the space, frequency and priorities before giving you an accurate quote.
+
+I can work around your business hours and keep the visit brief. Are there one or two times that would work for you?
+
+Thanks,`,
+  },
+  {
+    id: 'mcs-walkthroughConfirmation',
+    name: 'Walkthrough confirmation',
+    industries: [],
+    messageType: 'walkthroughConfirmation',
+    subject: 'Confirming the walkthrough at {{businessName}}',
+    body: `{{greeting}}
+
+I'm confirming our walkthrough at {{businessName}}. I'll keep it efficient and focus on the areas, frequency and cleaning priorities that matter most to you.
+
+If anything about the timing or location needs to change, just reply and I'll adjust.
+
+Thanks,`,
+  },
+  {
+    id: 'mcs-proposalFollowup',
+    name: 'Proposal follow-up',
+    industries: [],
+    messageType: 'proposalFollowup',
+    subject: 'Cleaning proposal for {{businessName}}',
+    body: `{{greeting}}
+
+I wanted to make sure the cleaning proposal for {{businessName}} reached you and see if you had any questions about the scope, schedule or pricing.
+
+If anything needs to be adjusted to fit the way your facility operates, I'm happy to review it with you.
+
+Would you like me to clarify or update anything?
+
+Thanks,`,
+  },
+  {
+    id: 'mcs-reengagement',
+    name: 'Re-engagement',
+    industries: [],
+    messageType: 'reengagement',
+    subject: 'Checking back about {{businessName}}',
+    body: `{{greeting}}
+
+It's been a little while since we last connected about cleaning service for {{businessName}}, so I wanted to check whether anything has changed.
+
+If you need recurring service, additional coverage, or simply another quote for comparison, I'd be happy to take another look.
+
+Is cleaning still on your radar?
+
+Thanks,`,
+  },
+  {
     id: 'mcs-followup1',
     name: 'Follow-up 1',
     industries: [],
@@ -488,6 +634,12 @@ function getIndustryLabel(industry) {
     medical: 'medical offices',
     office: 'offices',
     retail: 'retail spaces',
+    automotive: 'dealership showrooms and service areas',
+    industrial: 'warehouses and industrial facilities',
+    fitness: 'fitness centers and training facilities',
+    restaurant: 'restaurants and food-service spaces',
+    financial: 'financial institutions and offices',
+    education: 'schools and learning facilities',
     property_service: 'property service businesses',
     general: 'businesses',
   };
@@ -504,6 +656,12 @@ function getServiceMention(industry, tone = 'conversational') {
     medical: 'facility cleaning and common-area sanitizing',
     office: 'recurring office cleaning and break-room sanitizing',
     retail: 'recurring cleaning and customer-facing spaces',
+    automotive: 'showroom, service-lane and customer-area cleaning',
+    industrial: 'warehouse, production-area and office cleaning',
+    fitness: 'locker-room, equipment-area and common-area cleaning',
+    restaurant: 'dining-area, restroom and back-of-house cleaning support',
+    financial: 'recurring office, lobby and customer-area cleaning',
+    education: 'classroom, restroom and common-area cleaning',
     property_service: 'cleaning and facility maintenance',
     general: 'recurring commercial cleaning',
   };
@@ -524,6 +682,12 @@ function getProjectMention(industry) {
     medical: 'offices',
     office: 'spaces',
     retail: 'locations',
+    automotive: 'facilities',
+    industrial: 'facilities',
+    fitness: 'facilities',
+    restaurant: 'locations',
+    financial: 'offices',
+    education: 'facilities',
     property_service: 'properties',
     general: 'locations',
   };
@@ -782,14 +946,16 @@ function buildBody(lead, options, rng) {
 }
 
 function getTemplateForMessage(messageType, industry) {
+  if (messageType === 'linkedin') {
+    return EMAIL_TEMPLATES.find(t => t.id === 'mcs-universal') || EMAIL_TEMPLATES[0];
+  }
+  const exact = EMAIL_TEMPLATES.find(t => t.messageType === messageType && t.industries.length === 0);
+  if (exact) return exact;
   if (messageType === 'followup1') {
-    return EMAIL_TEMPLATES.find(t => t.messageType === 'followup1') || EMAIL_TEMPLATES[EMAIL_TEMPLATES.length - 2];
+    return EMAIL_TEMPLATES.find(t => t.messageType === 'followup1') || EMAIL_TEMPLATES[0];
   }
   if (messageType === 'followup2' || messageType === 'followup3') {
-    return EMAIL_TEMPLATES.find(t => t.messageType === 'followup2') || EMAIL_TEMPLATES[EMAIL_TEMPLATES.length - 1];
-  }
-  if (messageType === 'linkedin') {
-    return EMAIL_TEMPLATES.find(t => t.id === 'mcs-universal') || EMAIL_TEMPLATES[EMAIL_TEMPLATES.length - 3];
+    return EMAIL_TEMPLATES.find(t => t.messageType === messageType) || EMAIL_TEMPLATES.find(t => t.messageType === 'followup2') || EMAIL_TEMPLATES[0];
   }
   const initial = EMAIL_TEMPLATES.find(t => t.messageType === 'initial' && t.industries.includes(industry));
   return initial || EMAIL_TEMPLATES.find(t => t.id === 'mcs-universal') || EMAIL_TEMPLATES[0];
@@ -824,7 +990,16 @@ function fillTemplate(template, lead, options = {}) {
     .replace(/{{senderBusiness}}/g, options.senderBusiness || 'Minor Cleaning Service')
     .replace(/{{senderBusinessLegal}}/g, options.senderBusinessLegal || options.senderBusiness || 'Minor Cleaning Service LLC')
     .replace(/{{senderTitle}}/g, options.senderTitle || 'Owner')
-    .replace(/{{senderCity}}/g, options.senderCity || city || '');
+    .replace(/{{senderCity}}/g, options.senderCity || city || '')
+    .replace(/{{industryLabel}}/g, getIndustryLabel(detectIndustry(lead)))
+    .replace(/{{serviceMention}}/g, getServiceMention(detectIndustry(lead), options.tone))
+    .replace(/{{projectMention}}/g, getProjectMention(detectIndustry(lead)));
+
+  if (options.senderCity) {
+    body = body.replace(/{{ifSenderCity}}(.*?){{\/ifSenderCity}}/gs, '$1');
+  } else {
+    body = body.replace(/{{ifSenderCity}}(.*?){{\/ifSenderCity}}/gs, '');
+  }
 
   // Remove any unresolved placeholder so it never reaches a recipient
   body = body.replace(/\{\{[^}]+\}\}/g, '');
@@ -1109,8 +1284,16 @@ export function getMessagePresets() {
     { id: 'mcs-retailShowroom', name: 'Retail / Showroom / Dealership', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
     { id: 'mcs-church', name: 'Churches / Religious Facilities', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
     { id: 'mcs-universal', name: 'Universal Fallback', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'initial', subject: '', body: '' },
+    { id: 'mcs-shortDirect', name: 'Short Direct Outreach', isPreset: true, tone: 'direct', angle: 'whoHandlesThis', messageType: 'shortDirect', subject: '', body: '' },
+    { id: 'mcs-walkthroughInvite', name: 'Walkthrough / Quote Invitation', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'walkthroughInvite', subject: '', body: '' },
+    { id: 'mcs-backupOffer', name: 'Backup Cleaning Company Offer', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'backupOffer', subject: '', body: '' },
     { id: 'mcs-followup1', name: 'Follow-up 1', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'followup1', subject: '', body: '' },
     { id: 'mcs-followup2', name: 'Follow-up 2', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'followup2', subject: '', body: '' },
+    { id: 'mcs-followup3', name: 'Final Check-in', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'followup3', subject: '', body: '' },
+    { id: 'mcs-interestedResponse', name: 'Interested Prospect Response', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'interestedResponse', subject: '', body: '' },
+    { id: 'mcs-walkthroughConfirmation', name: 'Walkthrough Confirmation', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'walkthroughConfirmation', subject: '', body: '' },
+    { id: 'mcs-proposalFollowup', name: 'Proposal Follow-up', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'proposalFollowup', subject: '', body: '' },
+    { id: 'mcs-reengagement', name: 'Re-engagement', isPreset: true, tone: 'professional', angle: 'specificService', messageType: 'reengagement', subject: '', body: '' },
   ];
 }
 
