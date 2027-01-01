@@ -33,7 +33,7 @@ export function getMicrosoftConfig() {
     clientSecret: process.env.MICROSOFT_CLIENT_SECRET,
     tenantId: process.env.MICROSOFT_TENANT_ID,
     redirectUri: process.env.MICROSOFT_REDIRECT_URI,
-    tokenKey: process.env.MICROSOFT_TOKEN_ENCRYPTION_KEY,
+    tokenKey: process.env.MAILBOX_TOKEN_ENCRYPTION_KEY || process.env.MICROSOFT_TOKEN_ENCRYPTION_KEY,
     supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
     supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
   };
@@ -42,7 +42,7 @@ export function getMicrosoftConfig() {
     MICROSOFT_CLIENT_SECRET: config.clientSecret,
     MICROSOFT_TENANT_ID: config.tenantId,
     MICROSOFT_REDIRECT_URI: config.redirectUri,
-    MICROSOFT_TOKEN_ENCRYPTION_KEY: config.tokenKey,
+    MAILBOX_TOKEN_ENCRYPTION_KEY: config.tokenKey,
     NEXT_PUBLIC_SUPABASE_URL: config.supabaseUrl,
     SUPABASE_SERVICE_ROLE_KEY: config.supabaseServiceKey,
   });
@@ -57,7 +57,7 @@ export function getTokenEncryptionKey(config = getMicrosoftConfig()) {
   const base64 = Buffer.from(value, 'base64');
   if (base64.length === 32 && base64.toString('base64').replace(/=+$/, '') === value.replace(/=+$/, '')) return base64;
   if (Buffer.byteLength(value, 'utf8') === 32) return Buffer.from(value, 'utf8');
-  throw new MicrosoftGraphError('MICROSOFT_TOKEN_ENCRYPTION_KEY must be 32 bytes as base64, hex, or raw text.', 'invalid_configuration');
+  throw new MicrosoftGraphError('MAILBOX_TOKEN_ENCRYPTION_KEY must be 32 bytes as base64, hex, or raw text.', 'invalid_configuration');
 }
 
 export function encryptSecret(value, key = getTokenEncryptionKey()) {

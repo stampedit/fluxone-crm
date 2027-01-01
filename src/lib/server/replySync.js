@@ -1,4 +1,6 @@
 import { getServiceSupabase, getValidMicrosoftConnection, graphFetch } from '@/lib/server/microsoftGraph';
+import { getValidGmailConnection, gmailFetch, GMAIL_READONLY_SCOPE } from '@/lib/server/gmail';
+import { getSelectedMailboxConnection } from '@/lib/server/mailboxProviders';
 
 const now = () => new Date().toISOString();
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -135,6 +137,72 @@ export async function updateReplyDisposition({ accountId, userId, replyId, dispo
   return reply;
 }
 
+const persistCorrelatedReply = async (service, { accountId, connection, provider, message, original }) => {
+  const sender = (message.from?.emailAddress?.address || '').toLowerCase();
+  if (!sender) return null;
+  const { data: existingReply, error: existingError } = await service
+    .from('outreach_replies')
+    .select('id')
+    .eq('account_id', accountId)
+    .eq('provider', provider)
+    .eq('provider_message_id', message.id)
+    .maybeSingle();
+  if (existingError) throw existingError;
+  if (existingReply) return null;
+
+  const classification = classifyReply(message);
+  const replyRow = {
+    account_id: accountId,
+    lead_id: original.lead_id,
+    campaign_id: original.campaign_id,
+    original_message_id: original.id,
+    mailbox_connection_id: connection.id,
+    provider,
+    provider_message_id: message.id,
+    conversation_id: message.conversationId || null,
+    internet_message_id: message.internetMessageId || null,
+    sender_email: sender,
+    recipient_email: message.toRecipients?.[0]?.emailAddress?.address?.toLowerCase() || connection.email,
+    subject: message.subject || '',
+    body_preview: message.bodyPreview || '',
+    received_at: message.receivedDateTime || now(),
+    classification,
+    disposition: 'open',
+    requires_attention: ['interested', 'requested_information', 'requested_walkthrough', 'opt_out', 'delivery_failure', 'needs_human_review'].includes(classification),
+    raw_summary: {
+      fromName: message.from?.emailAddress?.name || null,
+      correlation: original.conversation_id === message.conversationId ? 'conversation_id' : 'recipient_subject',
+    },
+    updated_at: now(),
+  };
+  const { data: reply, error: replyError } = await service
+    .from('outreach_replies')
+    .insert(replyRow)
+    .select()
+    .single();
+  if (replyError) {
+    if (replyError.code === '23505') return null;
+    throw replyError;
+  }
+
+  await service
+    .from('lead_messages')
+    .update({ replied_at: reply.received_at, status: 'sent', updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('id', original.id);
+  await pausePendingFollowUps(service, { accountId, originalMessageId: original.id });
+  await suppressSender(service, reply, classification);
+  await updateLeadDisposition(service, reply, classification);
+  await service.from('lead_activities').insert({
+    account_id: accountId,
+    lead_id: original.lead_id,
+    activity_type: 'reply_received',
+    description: `Reply classified as ${classification.replace(/_/g, ' ')}.`,
+    metadata: { reply_id: reply.id, original_message_id: original.id, classification },
+  });
+  return { id: reply.id, classification, requiresAttention: reply.requires_attention };
+};
+
 export async function syncMicrosoftReplies({ accountId, limit = 25 }) {
   const service = getServiceSupabase();
   const { accessToken, connection } = await getValidMicrosoftConnection(accountId);
@@ -158,69 +226,9 @@ export async function syncMicrosoftReplies({ accountId, limit = 25 }) {
   for (const message of messages) {
     const original = await findOriginalMessage(service, { accountId, message });
     if (!original) continue;
-    const sender = (message.from?.emailAddress?.address || '').toLowerCase();
-    if (!sender) continue;
     correlated += 1;
-    const { data: existingReply, error: existingError } = await service
-      .from('outreach_replies')
-      .select('id')
-      .eq('account_id', accountId)
-      .eq('provider', 'microsoft')
-      .eq('provider_message_id', message.id)
-      .maybeSingle();
-    if (existingError) throw existingError;
-    if (existingReply) continue;
-    const classification = classifyReply(message);
-    const replyRow = {
-      account_id: accountId,
-      lead_id: original.lead_id,
-      campaign_id: original.campaign_id,
-      original_message_id: original.id,
-      mailbox_connection_id: connection.id,
-      provider: 'microsoft',
-      provider_message_id: message.id,
-      conversation_id: message.conversationId || null,
-      internet_message_id: message.internetMessageId || null,
-      sender_email: sender,
-      recipient_email: message.toRecipients?.[0]?.emailAddress?.address?.toLowerCase() || connection.email,
-      subject: message.subject || '',
-      body_preview: message.bodyPreview || '',
-      received_at: message.receivedDateTime || now(),
-      classification,
-      disposition: 'open',
-      requires_attention: ['interested', 'requested_information', 'requested_walkthrough', 'opt_out', 'delivery_failure', 'needs_human_review'].includes(classification),
-      raw_summary: {
-        fromName: message.from?.emailAddress?.name || null,
-        correlation: original.conversation_id === message.conversationId ? 'conversation_id' : 'recipient_subject',
-      },
-      updated_at: now(),
-    };
-    const { data: reply, error: replyError } = await service
-      .from('outreach_replies')
-      .insert(replyRow)
-      .select()
-      .single();
-    if (replyError) {
-      if (replyError.code === '23505') continue;
-      throw replyError;
-    }
-
-    await service
-      .from('lead_messages')
-      .update({ replied_at: reply.received_at, status: 'sent', updated_at: now() })
-      .eq('account_id', accountId)
-      .eq('id', original.id);
-    await pausePendingFollowUps(service, { accountId, originalMessageId: original.id });
-    await suppressSender(service, reply, classification);
-    await updateLeadDisposition(service, reply, classification);
-    await service.from('lead_activities').insert({
-      account_id: accountId,
-      lead_id: original.lead_id,
-      activity_type: 'reply_received',
-      description: `Reply classified as ${classification.replace(/_/g, ' ')}.`,
-      metadata: { reply_id: reply.id, original_message_id: original.id, classification },
-    });
-    results.push({ id: reply.id, classification, requiresAttention: reply.requires_attention });
+    const persisted = await persistCorrelatedReply(service, { accountId, connection, provider: 'microsoft', message, original });
+    if (persisted) results.push(persisted);
   }
 
   await service
@@ -229,4 +237,94 @@ export async function syncMicrosoftReplies({ accountId, limit = 25 }) {
     .eq('account_id', accountId)
     .eq('id', connection.id);
   return { scanned: messages.length, correlated, synced: results.length, results };
+}
+
+const headerValue = (headers, name) => asArray(headers).find((header) => String(header.name || '').toLowerCase() === name.toLowerCase())?.value || '';
+const addressFromHeader = (value) => {
+  const text = String(value || '').trim();
+  const match = text.match(/<([^<>]+)>/) || text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return (match ? (match[1] || match[0]) : '').trim().toLowerCase();
+};
+const nameFromHeader = (value) => {
+  const text = String(value || '').trim();
+  const bracket = text.indexOf('<');
+  return (bracket > 0 ? text.slice(0, bracket).trim().replace(/^"|"$/g, '') : '');
+};
+
+export function normalizeGmailMessage(message) {
+  const headers = message.payload?.headers || [];
+  const from = headerValue(headers, 'From');
+  const to = headerValue(headers, 'To');
+  const internalDate = Number(message.internalDate || 0);
+  return {
+    id: message.id,
+    conversationId: message.threadId || null,
+    internetMessageId: headerValue(headers, 'Message-ID') || null,
+    subject: headerValue(headers, 'Subject'),
+    bodyPreview: message.snippet || '',
+    from: { emailAddress: { address: addressFromHeader(from), name: nameFromHeader(from) } },
+    toRecipients: [{ emailAddress: { address: addressFromHeader(to) } }],
+    receivedDateTime: internalDate ? new Date(internalDate).toISOString() : now(),
+    labelIds: asArray(message.labelIds),
+  };
+}
+
+export async function syncGmailReplies({ accountId, limit = 25 }) {
+  const service = getServiceSupabase();
+  const { accessToken, connection } = await getValidGmailConnection(accountId);
+  const scopes = asArray(connection.scopes);
+  if (!scopes.includes(GMAIL_READONLY_SCOPE)) {
+    const error = new Error('Gmail read-only permission is not granted. Enable GMAIL_ENABLE_REPLY_SYNC and reconnect the mailbox with the Gmail readonly scope.');
+    error.code = 'mail_read_not_enabled';
+    throw error;
+  }
+
+  const pageSize = Math.min(Math.max(Number(limit) || 25, 1), 50);
+  const listQuery = new URLSearchParams({ maxResults: String(pageSize) });
+  listQuery.append('labelIds', 'INBOX');
+  const list = await gmailFetch(`/messages?${listQuery}`, { accessToken });
+  const references = asArray(list?.messages);
+  const messages = [];
+  for (const reference of references) {
+    const metadataQuery = new URLSearchParams({ format: 'metadata' });
+    for (const header of ['Subject', 'From', 'To', 'Message-ID']) metadataQuery.append('metadataHeaders', header);
+    const raw = await gmailFetch(`/messages/${encodeURIComponent(reference.id)}?${metadataQuery}`, { accessToken });
+    const normalized = normalizeGmailMessage(raw);
+    const sender = normalized.from.emailAddress.address;
+    if (!normalized.labelIds.includes('INBOX')) continue;
+    if (normalized.labelIds.includes('SENT')) continue;
+    if (sender && sender === connection.email.toLowerCase()) continue;
+    messages.push(normalized);
+  }
+
+  const results = [];
+  let correlated = 0;
+  for (const message of messages) {
+    const original = await findOriginalMessage(service, { accountId, message });
+    if (!original) continue;
+    correlated += 1;
+    const persisted = await persistCorrelatedReply(service, { accountId, connection, provider: 'gmail', message, original });
+    if (persisted) results.push(persisted);
+  }
+
+  await service
+    .from('mailbox_connections')
+    .update({ last_sync_at: now(), last_error: null, updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('id', connection.id);
+  return { scanned: messages.length, correlated, synced: results.length, results };
+}
+
+export async function syncSelectedMailboxReplies({ accountId, limit = 25 }) {
+  const connection = await getSelectedMailboxConnection(accountId);
+  if (!connection) {
+    const error = new Error('No mailbox provider is connected.');
+    error.code = 'mailbox_disconnected';
+    throw error;
+  }
+  if (connection.provider === 'gmail') return { provider: 'gmail', ...(await syncGmailReplies({ accountId, limit })) };
+  if (connection.provider === 'microsoft') return { provider: 'microsoft', ...(await syncMicrosoftReplies({ accountId, limit })) };
+  const error = new Error('The selected mailbox provider does not support reply synchronization.');
+  error.code = 'reply_sync_not_supported';
+  throw error;
 }

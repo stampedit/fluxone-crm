@@ -108,7 +108,7 @@ export default function AutopilotPage() {
   }, `${selectedLeadIds.length} lead${selectedLeadIds.length === 1 ? '' : 's'} assigned to Autopilot.`);
   const processQueue = () => runAction('/api/autopilot/process', { limit: 3 }, 'Autopilot processed the next queue batch.');
   const processSendQueue = () => runAction('/api/outreach/send-queue', { limit: 1 }, 'Approved send queue processed.');
-  const syncReplies = () => runAction('/api/integrations/microsoft/replies/sync', { limit: 25 }, 'Mailbox replies synchronized.');
+  const syncReplies = () => runAction('/api/integrations/replies/sync', { limit: 25 }, 'Mailbox replies synchronized.');
   const prepareFollowUps = () => runAction('/api/outreach/follow-ups/prepare', { limit: 10 }, 'Due follow-ups were prepared for approval.');
   const togglePause = () => runAction('/api/autopilot/control', { action: campaignPaused ? 'resume' : 'pause' }, campaignPaused ? 'Autopilot resumed.' : 'Autopilot paused.');
   const reviewDraft = (queueItemId, action) => runAction('/api/autopilot/approvals', { queueItemId, action }, action === 'approve' ? 'Draft approved for later controlled sending.' : 'Draft sent back for revision.');
@@ -244,7 +244,7 @@ export default function AutopilotPage() {
     <div className="card">
       <div className="card-header"><h2>Reply monitoring</h2></div>
       <div className="card-body">
-        {state?.mailbox?.status !== 'connected' && <p className="autopilot-empty">Connect the Microsoft mailbox before synchronizing replies.</p>}
+        {state?.mailbox?.status !== 'connected' && <p className="autopilot-empty">Connect Gmail or Microsoft 365 before synchronizing replies.</p>}
         {(state?.replies || []).map((reply) => (
           <div className="autopilot-item" key={reply.id}>
             <div><strong>{reply.subject || 'No subject'}</strong><span>{reply.sender_email} · {formatDate(reply.received_at)}</span></div>

@@ -3,13 +3,20 @@ import nodemailer from 'nodemailer';
 import sanitizeHtml from 'sanitize-html';
 import { validateAttachments, AttachmentValidationError } from '@/lib/server/attachmentValidation';
 import {
-  getMicrosoftConfig,
   getServiceSupabase,
   getValidMicrosoftConnection,
   graphFetch,
   graphMessagePayload,
   MicrosoftGraphError,
 } from '@/lib/server/microsoftGraph';
+import {
+  getValidGmailConnection,
+  gmailFetch,
+  gmailSendPayload,
+  GmailError,
+  markGmailConnectionRevoked,
+} from '@/lib/server/gmail';
+import { chooseSendingProvider } from '@/lib/server/mailboxProviders';
 
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -50,13 +57,6 @@ const sanitizeMessageHtml = (html) => sanitizeHtml(html, {
   allowedSchemes: ['https', 'http', 'mailto'],
   transformTags: { a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' }, true) },
 });
-
-const providerForWorkspace = () => {
-  const config = getMicrosoftConfig();
-  if (config.configured) return 'microsoft';
-  if (process.env.LEGACY_SMTP_ENABLED === 'true') return 'legacy_smtp';
-  return null;
-};
 
 const service = () => getServiceSupabase();
 
@@ -117,8 +117,8 @@ const claimApprovedMessage = async ({ accountId, messageRecordId, provider, user
 
 const providerOutcomeIsUncertain = (error) => {
   if (error instanceof ProviderConfigurationError || error instanceof AttachmentValidationError) return false;
-  if (error instanceof MicrosoftGraphError) {
-    if (['mailbox_disconnected', 'token_refresh_failed', 'token_decode_failed', 'mailbox_unavailable', 'not_configured'].includes(error.code)) return false;
+  if (error instanceof MicrosoftGraphError || error instanceof GmailError) {
+    if (['mailbox_disconnected', 'token_refresh_failed', 'token_decode_failed', 'mailbox_unavailable', 'not_configured', 'mailbox_identity_mismatch'].includes(error.code)) return false;
     return !error.status || error.status >= 500;
   }
   return true;
@@ -174,6 +174,45 @@ const sendWithMicrosoft = async ({ accountId, record, attachments }) => {
     attachmentCount: attachments.length,
     message: 'Email accepted by Microsoft Graph',
   };
+};
+
+const sendWithGmail = async ({ accountId, record, attachments }) => {
+  const { accessToken, connection } = await getValidGmailConnection(accountId);
+  if (record.sender_email && record.sender_email.toLowerCase() !== connection.email.toLowerCase()) {
+    const error = new GmailError('The approved sender does not match the connected Gmail mailbox.', 'mailbox_identity_mismatch');
+    error.status = 403;
+    throw error;
+  }
+
+  try {
+    const sent = await gmailFetch('/messages/send', {
+      method: 'POST',
+      accessToken,
+      body: gmailSendPayload({
+        from: connection.email,
+        to: record.recipient_email,
+        subject: record.subject,
+        body: record.body,
+        html: record.html_body ? sanitizeMessageHtml(record.html_body) : undefined,
+        attachments,
+      }),
+    });
+    return {
+      provider: 'gmail',
+      providerAccepted: true,
+      messageId: sent?.id || null,
+      conversationId: sent?.threadId || null,
+      internetMessageId: null,
+      sender: connection.email,
+      attachmentCount: attachments.length,
+      message: 'Email accepted by Gmail',
+    };
+  } catch (error) {
+    if (error instanceof GmailError && error.status === 401) {
+      await markGmailConnectionRevoked(accountId, connection.id).catch(() => null);
+    }
+    throw error;
+  }
 };
 
 const sendWithLegacySmtp = async ({ record, attachments }) => {
@@ -238,8 +277,14 @@ export async function sendApprovedMessage({ accountId, userId, messageRecordId }
   if (!UUID_PATTERN.test(String(messageRecordId || ''))) {
     throw new OutreachSendError(400, 'invalid_message_record', 'The durable message record is invalid.');
   }
-  const provider = providerForWorkspace();
-  if (!provider) throw new OutreachSendError(503, 'sending_disabled', 'Server email sending is disabled. Connect Microsoft 365 or explicitly enable legacy SMTP.');
+  let selection;
+  try {
+    selection = await chooseSendingProvider(accountId);
+  } catch (error) {
+    throw new OutreachSendError(409, error.code || 'mailbox_provider_unavailable', error.message || 'The selected mailbox provider is unavailable.');
+  }
+  const provider = selection?.provider;
+  if (!provider) throw new OutreachSendError(503, 'sending_disabled', 'Server email sending is disabled. Connect Gmail or Microsoft 365, or explicitly enable legacy SMTP.');
 
   const existing = await loadMessage({ accountId, messageRecordId });
   validateMessageForSend(existing);
@@ -278,7 +323,9 @@ export async function sendApprovedMessage({ accountId, userId, messageRecordId }
   try {
     outcome = provider === 'microsoft'
       ? await sendWithMicrosoft({ accountId, record: claim.record, attachments: validatedAttachments })
-      : await sendWithLegacySmtp({ record: claim.record, attachments: validatedAttachments });
+      : provider === 'gmail'
+        ? await sendWithGmail({ accountId, record: claim.record, attachments: validatedAttachments })
+        : await sendWithLegacySmtp({ record: claim.record, attachments: validatedAttachments });
   } catch (providerError) {
     const uncertain = providerOutcomeIsUncertain(providerError);
     try {
@@ -297,11 +344,19 @@ export async function sendApprovedMessage({ accountId, userId, messageRecordId }
         && ['mailbox_disconnected', 'token_refresh_failed', 'token_decode_failed', 'mailbox_unavailable'].includes(providerError.code)) {
       throw new OutreachSendError(503, 'mailbox_disconnected', 'Microsoft 365 is disconnected or authorization has expired. Reconnect the mailbox before sending.');
     }
+    if (provider === 'gmail' && providerError instanceof GmailError
+        && ['mailbox_disconnected', 'token_refresh_failed', 'token_decode_failed', 'mailbox_unavailable'].includes(providerError.code)) {
+      throw new OutreachSendError(503, 'mailbox_disconnected', 'Gmail is disconnected or authorization has expired. Reconnect the mailbox before sending.');
+    }
     if (providerError.code === 'mailbox_identity_mismatch') {
       throw new OutreachSendError(403, 'mailbox_identity_mismatch', providerError.message);
     }
     if (providerError instanceof ProviderConfigurationError) throw new OutreachSendError(503, 'not_configured', 'Email sending is not configured.');
-    throw new OutreachSendError(502, 'provider_error', provider === 'microsoft' ? 'Microsoft Graph could not send the email.' : 'The email provider could not send the email.');
+    throw new OutreachSendError(502, 'provider_error', provider === 'microsoft'
+      ? 'Microsoft Graph could not send the email.'
+      : provider === 'gmail'
+        ? 'Gmail could not send the email.'
+        : 'The email provider could not send the email.');
   }
 
   const acceptedAt = now();

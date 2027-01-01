@@ -11,6 +11,7 @@ import {
   graphFetch,
   parseOAuthState,
 } from '@/lib/server/microsoftGraph';
+import { hasOtherPrimaryMailbox } from '@/lib/server/mailboxProviders';
 
 const finish = (request, params) => {
   const url = new URL('/integrations', request.url);
@@ -69,6 +70,13 @@ export async function GET(request) {
     if (membershipError || !membership) return finish(request, { microsoft: 'error', reason: 'workspace_access_changed' });
 
     const key = getTokenEncryptionKey(config);
+    const { data: existing } = await service
+      .from('mailbox_connections')
+      .select('id,is_primary')
+      .eq('account_id', payload.accountId)
+      .eq('provider', 'microsoft')
+      .maybeSingle();
+    const otherPrimary = await hasOtherPrimaryMailbox(service, { accountId: payload.accountId, provider: 'microsoft' });
     const expiresAt = new Date(Date.now() + Number(token.expires_in || 3600) * 1000).toISOString();
     const { error: upsertError } = await service
       .from('mailbox_connections')
@@ -85,6 +93,7 @@ export async function GET(request) {
         scopes: String(token.scope || '').split(/\s+/).filter(Boolean),
         status: 'connected',
         connected_by: payload.userId,
+        is_primary: Boolean(existing?.is_primary) || !otherPrimary,
         last_error: null,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'account_id,provider' });

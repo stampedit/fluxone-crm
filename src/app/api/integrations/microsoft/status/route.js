@@ -26,7 +26,7 @@ export async function GET(request) {
     const service = getServiceSupabase(config);
     const { data, error } = await service
       .from('mailbox_connections')
-      .select('email,display_name,status,access_token_expires_at,scopes,last_sync_at,last_error')
+      .select('email,display_name,status,access_token_expires_at,scopes,last_sync_at,last_error,is_primary')
       .eq('account_id', auth.membership.account_id)
       .eq('provider', 'microsoft')
       .maybeSingle();
@@ -41,6 +41,7 @@ export async function GET(request) {
       expiresAt: data.access_token_expires_at,
       scopes: data.scopes || [],
       lastSyncAt: data.last_sync_at,
+      isPrimary: Boolean(data.is_primary),
       error: data.status === 'error' || data.status === 'expired' ? 'Mailbox authorization needs attention.' : null,
     });
   } catch {

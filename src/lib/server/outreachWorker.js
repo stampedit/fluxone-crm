@@ -2,7 +2,7 @@ import { processAutopilotQueue } from '@/lib/server/autopilot';
 import { prepareDueFollowUps } from '@/lib/server/followUps';
 import { getServiceSupabase } from '@/lib/server/microsoftGraph';
 import { processApprovedMessages } from '@/lib/server/outreachSend';
-import { syncMicrosoftReplies } from '@/lib/server/replySync';
+import { syncSelectedMailboxReplies } from '@/lib/server/replySync';
 
 export const getWorkerConfig = () => ({
   secret: process.env.OUTREACH_WORKER_SECRET || process.env.CRON_SECRET || '',
@@ -34,7 +34,7 @@ export async function executeControlledWorker({ accountId, userId, includeAutopi
   }
   if (includeReplies) {
     try {
-      result.replies = await syncMicrosoftReplies({ accountId, limit: 25 });
+      result.replies = await syncSelectedMailboxReplies({ accountId, limit: 25 });
     } catch (error) {
       result.errors.push({ step: 'replies', error: error.message, code: error.code || null });
     }

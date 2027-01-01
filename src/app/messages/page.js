@@ -164,7 +164,7 @@ function MessagesContent() {
       setMessages(Array.isArray(messageRows) ? messageRows : []);
 
       try {
-        const response = await authFetch('/api/integrations/microsoft/status');
+        const response = await authFetch('/api/integrations/mailbox/status');
         const status = await response.json();
         setMailbox(response.ok ? status : { connected: false, status: 'error', legacyEnabled: false });
       } catch (error) {

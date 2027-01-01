@@ -343,12 +343,12 @@ export async function processAutopilotQueue({
 }
 
 export async function getAutopilotState({ client, accountId }) {
-  const [{ data: campaigns, error: campaignError }, { data: queue, error: queueError }, { data: leads, error: leadError }, { data: activities, error: activityError }, { data: mailbox, error: mailboxError }, { data: replies, error: replyError }, { data: messages, error: messageError }] = await Promise.all([
+  const [{ data: campaigns, error: campaignError }, { data: queue, error: queueError }, { data: leads, error: leadError }, { data: activities, error: activityError }, { data: mailboxes, error: mailboxError }, { data: replies, error: replyError }, { data: messages, error: messageError }] = await Promise.all([
     client.from('lead_campaigns').select('*').eq('account_id', accountId).eq('name', CAMPAIGN_NAME).order('created_at', { ascending: false }),
     client.from('autopilot_queue_items').select('*').eq('account_id', accountId).order('created_at', { ascending: false }),
     client.from('leads').select('*').eq('account_id', accountId).order('created_at', { ascending: false }),
     client.from('lead_activities').select('*').eq('account_id', accountId).order('created_at', { ascending: false }).limit(150),
-    client.from('mailbox_connections').select('email,display_name,status,access_token_expires_at,last_sync_at').eq('account_id', accountId).eq('provider', 'microsoft').maybeSingle(),
+    client.from('mailbox_connections').select('provider,email,display_name,status,is_primary,access_token_expires_at,last_sync_at').eq('account_id', accountId).order('provider', { ascending: true }),
     client.from('outreach_replies').select('*').eq('account_id', accountId).order('received_at', { ascending: false }).limit(50),
     client.from('lead_messages').select('*').eq('account_id', accountId).order('created_at', { ascending: false }).limit(250),
   ]);
@@ -387,9 +387,13 @@ export async function getAutopilotState({ client, accountId }) {
   const activity = asArray(activities)
     .filter((item) => item.activity_type?.startsWith('autopilot') || ['reply_received', 'follow_up_scheduled'].includes(item.activity_type))
     .map((item) => ({ ...item, lead: leadById.get(item.lead_id) || null }));
+  const connectedMailboxes = asArray(mailboxes).filter((item) => item.status === 'connected');
+  const primaryMailbox = asArray(mailboxes).find((item) => item.is_primary) || null;
+  const mailbox = primaryMailbox || (connectedMailboxes.length === 1 ? connectedMailboxes[0] : null);
   return {
     campaign,
-    mailbox: mailbox || null,
+    mailbox,
+    mailboxes: asArray(mailboxes),
     queue: items,
     unqueuedLeads: asArray(leads).filter((lead) => !queuedLeadIds.has(lead.id)),
     drafts: [

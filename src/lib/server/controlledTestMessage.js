@@ -1,4 +1,5 @@
 import { getServiceSupabase } from '@/lib/server/microsoftGraph';
+import { getSelectedMailboxConnection } from '@/lib/server/mailboxProviders';
 
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
@@ -52,16 +53,15 @@ export async function prepareControlledTestMessage({ accountId, userId, recipien
   }
 
   const service = getServiceSupabase();
-  const { data: connection, error: connectionError } = await service
-    .from('mailbox_connections')
-    .select('email,status')
-    .eq('account_id', accountId)
-    .eq('provider', 'microsoft')
-    .eq('status', 'connected')
-    .maybeSingle();
-  if (connectionError) throw connectionError;
+  let connection;
+  try {
+    connection = await getSelectedMailboxConnection(accountId);
+  } catch (error) {
+    error.status = 409;
+    throw error;
+  }
   if (!connection?.email) {
-    const error = new Error('Connect the Microsoft mailbox before preparing the controlled test message.');
+    const error = new Error('Connect Gmail or Microsoft 365 before preparing the controlled test message.');
     error.status = 503;
     error.code = 'mailbox_disconnected';
     throw error;
