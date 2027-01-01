@@ -48,6 +48,8 @@ const gmailMessage = {
   snippet: 'Please unsubscribe me and stop emailing.',
   labelIds: ['INBOX'],
   payload: {
+    mimeType: 'text/plain',
+    body: { data: Buffer.from('Please unsubscribe me and stop emailing.\n\nFull reply body').toString('base64url') },
     headers: [
       { name: 'Subject', value: 'Re: Cleaning services' },
       { name: 'From', value: 'Prospect <prospect@example.com>' },
@@ -118,6 +120,7 @@ describe('Gmail reply synchronization', () => {
     expect(result.results[0].classification).toBe('opt_out');
     expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'insert' && write.value.provider === 'gmail')).toBe(true);
     expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'insert' && write.value.conversation_id === 'thread-1')).toBe(true);
+    expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'insert' && write.value.body_text.includes('Full reply body'))).toBe(true);
     expect(writes.some((write) => write.table === 'lead_messages' && write.operation === 'update' && write.value.status === 'cancelled')).toBe(true);
     expect(writes.some((write) => write.table === 'contact_suppressions' && write.operation === 'upsert' && write.value.reason === 'opt_out')).toBe(true);
   });

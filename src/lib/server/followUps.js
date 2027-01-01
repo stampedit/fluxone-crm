@@ -83,6 +83,8 @@ export async function prepareDueFollowUps({ accountId, userId, limit = 10 }) {
         status: 'scheduled',
         recipient_email: original.recipient_email,
         sender_email: original.sender_email,
+        conversation_id: original.conversation_id,
+        reply_to_internet_message_id: original.internet_message_id,
         direction: 'outbound',
         provider: 'manual',
         scheduled_for: dueAt.toISOString(),

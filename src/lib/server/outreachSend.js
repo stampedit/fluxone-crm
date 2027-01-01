@@ -152,6 +152,7 @@ const sendWithMicrosoft = async ({ accountId, record, attachments }) => {
     body: record.body,
     html: record.html_body ? sanitizeMessageHtml(record.html_body) : undefined,
     attachments,
+    inReplyTo: record.reply_to_internet_message_id,
   });
   const draft = await graphFetch('/me/messages', {
     method: 'POST',
@@ -195,14 +196,27 @@ const sendWithGmail = async ({ accountId, record, attachments }) => {
         body: record.body,
         html: record.html_body ? sanitizeMessageHtml(record.html_body) : undefined,
         attachments,
+        threadId: record.conversation_id,
+        inReplyTo: record.reply_to_internet_message_id,
       }),
     });
+    let internetMessageId = null;
+    if (sent?.id) {
+      try {
+        const metadataQuery = new URLSearchParams({ format: 'metadata' });
+        metadataQuery.append('metadataHeaders', 'Message-ID');
+        const stored = await gmailFetch(`/messages/${encodeURIComponent(sent.id)}?${metadataQuery}`, { accessToken });
+        internetMessageId = (stored?.payload?.headers || []).find((header) => String(header.name || '').toLowerCase() === 'message-id')?.value || null;
+      } catch {
+        internetMessageId = null;
+      }
+    }
     return {
       provider: 'gmail',
       providerAccepted: true,
       messageId: sent?.id || null,
       conversationId: sent?.threadId || null,
-      internetMessageId: null,
+      internetMessageId,
       sender: connection.email,
       attachmentCount: attachments.length,
       message: 'Email accepted by Gmail',

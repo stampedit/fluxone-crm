@@ -274,7 +274,7 @@ export async function getValidMicrosoftConnection(accountId, config = getMicroso
   }
 }
 
-export function graphMessagePayload({ to, subject, body, html, attachments = [] }) {
+export function graphMessagePayload({ to, subject, body, html, attachments = [], inReplyTo = '' }) {
   return {
     message: {
       subject,
@@ -289,6 +289,12 @@ export function graphMessagePayload({ to, subject, body, html, attachments = [] 
         contentType: attachment.contentType,
         contentBytes: attachment.content.toString('base64'),
       })),
+      ...(inReplyTo ? {
+        singleValueExtendedProperties: [
+          { id: 'String 0x1039', value: String(inReplyTo).replace(/[\r\n]/g, '').slice(0, 500) },
+          { id: 'String 0x1042', value: String(inReplyTo).replace(/[\r\n]/g, '').slice(0, 500) },
+        ],
+      } : {}),
     },
     saveToSentItems: true,
   };

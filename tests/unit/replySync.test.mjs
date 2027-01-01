@@ -12,7 +12,7 @@ vi.mock('@/lib/server/microsoftGraph', () => ({
   graphFetch: mocks.graphFetch,
 }));
 
-import { syncMicrosoftReplies } from '@/lib/server/replySync';
+import { syncMicrosoftReplies, updateReplyDisposition } from '@/lib/server/replySync';
 
 const original = {
   id: 'original-1',
@@ -31,6 +31,7 @@ const graphMessage = {
   internetMessageId: '<internet-1>',
   subject: 'Re: Cleaning services',
   bodyPreview: 'Please unsubscribe me and stop emailing.',
+  body: { contentType: 'html', content: '<p>Please unsubscribe me.</p><p>Full HTML reply body</p>' },
   from: { emailAddress: { address: 'prospect@example.com', name: 'Prospect' } },
   toRecipients: [{ emailAddress: { address: 'mailbox@mcs.test' } }],
   receivedDateTime: '2026-01-10T10:00:00.000Z',
@@ -91,9 +92,25 @@ describe('Microsoft reply synchronization', () => {
     expect(result.synced).toBe(1);
     expect(result.results[0].classification).toBe('opt_out');
     expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'insert' && write.value.provider_message_id === 'inbox-1')).toBe(true);
+    expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'insert' && write.value.body_text.includes('Full HTML reply body'))).toBe(true);
     expect(writes.some((write) => write.table === 'lead_messages' && write.operation === 'update' && write.value.status === 'cancelled')).toBe(true);
     expect(writes.some((write) => write.table === 'contact_suppressions' && write.operation === 'upsert' && write.value.reason === 'opt_out')).toBe(true);
     expect(writes.some((write) => write.table === 'lead_activities' && write.operation === 'insert' && write.value.activity_type === 'reply_received')).toBe(true);
+  });
+
+
+  it('applies owner-confirmed classifications to the sales pipeline', async () => {
+    const { writes } = fakeSupabase();
+    const reply = await updateReplyDisposition({
+      accountId: 'account-1',
+      userId: 'user-1',
+      replyId: 'reply-row-1',
+      disposition: 'resolved',
+      classification: 'requested_walkthrough',
+    });
+    expect(reply.id).toBe('reply-row-1');
+    expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'update' && write.value.classification === 'requested_walkthrough')).toBe(true);
+    expect(writes.some((write) => write.table === 'leads' && write.operation === 'update' && write.value.status === 'interested')).toBe(true);
   });
 
   it('fails closed when Mail.Read is not granted', async () => {

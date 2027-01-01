@@ -40,6 +40,7 @@ export default function Navigation() {
     }
     
     if (hasPermission('emails.view')) {
+      baseItems.push({ path: '/inbox', label: 'Inbox', icon: 'message', permission: 'emails.view' });
       baseItems.push({ path: '/messages', label: 'Messages', icon: 'message', permission: 'emails.view' });
     }
     
@@ -306,7 +307,7 @@ export default function Navigation() {
           { path: '/', label: 'Overview', icon: 'dashboard' },
           { path: '/lead-finder', label: 'Leads', icon: 'search' },
           { path: '/autopilot', label: 'Autopilot', icon: 'autopilot' },
-          { path: '/messages', label: 'Messages', icon: 'message' },
+          { path: '/inbox', label: 'Inbox', icon: 'message' },
         ].filter((item) => navItems.some((navItem) => navItem.path === item.path)).map((item) => (
           <button
             key={item.path}
@@ -335,7 +336,7 @@ export default function Navigation() {
             <strong>FluxOne</strong>
             <button type="button" onClick={() => setMobileMenuOpen(false)}>Close</button>
           </div>
-          {navItems.filter((item) => !['/', '/lead-finder', '/autopilot', '/messages'].includes(item.path)).map((item) => (
+          {navItems.filter((item) => !['/', '/lead-finder', '/autopilot', '/inbox'].includes(item.path)).map((item) => (
             <button key={item.path} type="button" className="mobile-more-item" onClick={() => handleNavigation(item.path)}>
               {getIcon(item.icon)}
               <span>{item.label}</span>

@@ -201,19 +201,27 @@ export async function getValidGmailConnection(accountId, config = getGmailConfig
 }
 
 const base64url = (value) => Buffer.from(value, 'utf8').toString('base64url');
-const encodeHeader = (value) => (/[^\x20-\x7e]/.test(value)
-  ? `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`
-  : String(value || '').replace(/[\r\n]/g, ' '));
+const encodeHeader = (value) => {
+  const clean = String(value || '').replace(/[\r\n]+/g, ' ');
+  return /[^\x20-\x7e]/.test(clean)
+    ? `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`
+    : clean;
+};
 const encodeBodyBase64 = (value) => Buffer.from(String(value || ''), 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n').trimEnd();
 const normalizeAddress = (value) => String(value || '').replace(/[\r\n<>"]/g, '').trim();
 
-export function buildGmailMimeMessage({ from, to, subject, body, html, attachments = [] }) {
+export function buildGmailMimeMessage({ from, to, subject, body, html, attachments = [], inReplyTo = '' }) {
   const boundary = `fluxone_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
   const alternativeBoundary = `${boundary}_alt`;
+  const replyToHeader = String(inReplyTo || '').replace(/[\r\n]/g, '').slice(0, 240);
   const lines = [
     `From: ${normalizeAddress(from)}`,
     `To: ${normalizeAddress(to)}`,
     `Subject: ${encodeHeader(subject)}`,
+    ...(replyToHeader ? [
+      `In-Reply-To: ${replyToHeader}`,
+      `References: ${replyToHeader}`,
+    ] : []),
     'MIME-Version: 1.0',
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     '',
@@ -263,7 +271,9 @@ export function buildGmailMimeMessage({ from, to, subject, body, html, attachmen
 }
 
 export function gmailSendPayload(message) {
-  return { raw: base64url(buildGmailMimeMessage(message)) };
+  const payload = { raw: base64url(buildGmailMimeMessage(message)) };
+  if (message.threadId) payload.threadId = String(message.threadId).replace(/[\r\n]/g, '').slice(0, 240);
+  return payload;
 }
 
 export async function markGmailConnectionRevoked(accountId, connectionId) {

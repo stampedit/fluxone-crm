@@ -9,6 +9,29 @@ const normalizeSubject = (value) => String(value || '')
   .trim()
   .toLowerCase();
 
+
+const htmlToText = (html) => String(html || '')
+  .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+  .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+  .replace(/<(br|\/p|\/div|\/li|\/tr|\/h[1-6])[^>]*>/gi, '\n')
+  .replace(/<[^>]+>/g, ' ')
+  .replace(/&nbsp;/gi, ' ')
+  .replace(/&amp;/gi, '&')
+  .replace(/&lt;/gi, '<')
+  .replace(/&gt;/gi, '>')
+  .replace(/&quot;/gi, '"')
+  .replace(/&#39;|&apos;/gi, "'")
+  .replace(/[ \t]+/g, ' ')
+  .replace(/\n[ \t]+/g, '\n')
+  .replace(/\n{3,}/g, '\n\n')
+  .trim();
+const limitBodyText = (value) => String(value || '').replace(/\0/g, '').trim().slice(0, 20000);
+const bodyTextForMessage = (message) => {
+  const content = message.body?.content;
+  if (content) return limitBodyText(message.body?.contentType === 'html' ? htmlToText(content) : content);
+  return limitBodyText(message.bodyText || message.bodyPreview || '');
+};
+
 export function classifyReply(message) {
   const text = `${message.subject || ''}\n${message.bodyPreview || ''}`.toLowerCase();
   if (/\b(unsubscribe|opt[- ]?out|remove me|do not email|stop emailing|take me off)\b/.test(text)) return 'opt_out';
@@ -134,6 +157,7 @@ export async function updateReplyDisposition({ accountId, userId, replyId, dispo
     .single();
   if (error) throw error;
   if ((classification || reply.classification) === 'opt_out') await suppressSender(service, reply, 'opt_out');
+  if (classification) await updateLeadDisposition(service, reply, classification);
   return reply;
 }
 
@@ -165,6 +189,7 @@ const persistCorrelatedReply = async (service, { accountId, connection, provider
     recipient_email: message.toRecipients?.[0]?.emailAddress?.address?.toLowerCase() || connection.email,
     subject: message.subject || '',
     body_preview: message.bodyPreview || '',
+    body_text: bodyTextForMessage(message),
     received_at: message.receivedDateTime || now(),
     classification,
     disposition: 'open',
@@ -217,7 +242,7 @@ export async function syncMicrosoftReplies({ accountId, limit = 25 }) {
   const response = await graphFetch(`/me/mailFolders/inbox/messages?${new URLSearchParams({
     '$top': String(pageSize),
     '$orderby': 'receivedDateTime desc',
-    '$select': 'id,conversationId,internetMessageId,subject,bodyPreview,from,toRecipients,receivedDateTime,isDraft',
+    '$select': 'id,conversationId,internetMessageId,subject,bodyPreview,body,from,toRecipients,receivedDateTime,isDraft',
   })}`, { accessToken });
   const messages = asArray(response.value).filter((message) => !message.isDraft);
   const results = [];
@@ -251,6 +276,24 @@ const nameFromHeader = (value) => {
   return (bracket > 0 ? text.slice(0, bracket).trim().replace(/^"|"$/g, '') : '');
 };
 
+const decodeGmailData = (data) => Buffer.from(String(data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+
+export function extractGmailBodyText(payload) {
+  const findPart = (part, mimeType) => {
+    if (!part) return '';
+    if (part.mimeType === mimeType && part.body?.data) return decodeGmailData(part.body.data);
+    for (const child of asArray(part.parts)) {
+      const found = findPart(child, mimeType);
+      if (found) return found;
+    }
+    return '';
+  };
+  if (!payload) return '';
+  if (payload.mimeType === 'text/plain' && payload.body?.data) return limitBodyText(decodeGmailData(payload.body.data));
+  if (payload.mimeType === 'text/html' && payload.body?.data) return limitBodyText(htmlToText(decodeGmailData(payload.body.data)));
+  return limitBodyText(findPart(payload, 'text/plain') || htmlToText(findPart(payload, 'text/html')));
+}
+
 export function normalizeGmailMessage(message) {
   const headers = message.payload?.headers || [];
   const from = headerValue(headers, 'From');
@@ -262,6 +305,7 @@ export function normalizeGmailMessage(message) {
     internetMessageId: headerValue(headers, 'Message-ID') || null,
     subject: headerValue(headers, 'Subject'),
     bodyPreview: message.snippet || '',
+    bodyText: extractGmailBodyText(message.payload) || message.snippet || '',
     from: { emailAddress: { address: addressFromHeader(from), name: nameFromHeader(from) } },
     toRecipients: [{ emailAddress: { address: addressFromHeader(to) } }],
     receivedDateTime: internalDate ? new Date(internalDate).toISOString() : now(),
@@ -286,9 +330,7 @@ export async function syncGmailReplies({ accountId, limit = 25 }) {
   const references = asArray(list?.messages);
   const messages = [];
   for (const reference of references) {
-    const metadataQuery = new URLSearchParams({ format: 'metadata' });
-    for (const header of ['Subject', 'From', 'To', 'Message-ID']) metadataQuery.append('metadataHeaders', header);
-    const raw = await gmailFetch(`/messages/${encodeURIComponent(reference.id)}?${metadataQuery}`, { accessToken });
+    const raw = await gmailFetch(`/messages/${encodeURIComponent(reference.id)}?${new URLSearchParams({ format: 'full' })}`, { accessToken });
     const normalized = normalizeGmailMessage(raw);
     const sender = normalized.from.emailAddress.address;
     if (!normalized.labelIds.includes('INBOX')) continue;

@@ -491,7 +491,7 @@ export const getLeadTimeline = async (leadId) => {
         .limit(80),
       supabase
         .from('outreach_replies')
-        .select('id,lead_id,sender_email,subject,body_preview,classification,disposition,received_at,provider')
+        .select('id,lead_id,sender_email,subject,body_preview,body_text,classification,disposition,received_at,provider')
         .eq('account_id', accountId)
         .eq('lead_id', leadId)
         .order('received_at', { ascending: false })
@@ -546,7 +546,7 @@ export const getOutreachReplySummaries = async () => {
   return run('load outreach replies', async () => {
     const { data, error } = await supabase
       .from('outreach_replies')
-      .select('id,lead_id,original_message_id,classification,disposition,received_at,provider')
+      .select('id,lead_id,campaign_id,original_message_id,conversation_id,internet_message_id,sender_email,subject,body_preview,classification,disposition,requires_attention,received_at,provider')
       .eq('account_id', accountId)
       .order('received_at', { ascending: false })
       .limit(1000)
@@ -594,6 +594,10 @@ export const createMessageRecord = async (messageData) => {
     const row = {
       lead_id: isValidUUID(String(messageData.leadId || messageData.lead_id || '')) ? (messageData.leadId || messageData.lead_id) : null,
       account_id: accountId,
+      campaign_id: isValidUUID(String(messageData.campaignId || messageData.campaign_id || '')) ? (messageData.campaignId || messageData.campaign_id) : null,
+      parent_message_id: isValidUUID(String(messageData.parentMessageId || messageData.parent_message_id || '')) ? (messageData.parentMessageId || messageData.parent_message_id) : null,
+      conversation_id: messageData.conversationId || messageData.conversation_id || null,
+      reply_to_internet_message_id: messageData.replyToInternetMessageId || messageData.reply_to_internet_message_id || null,
       subject: messageData.subject || '',
       body: messageData.body || '',
       html_body: messageData.html || null,

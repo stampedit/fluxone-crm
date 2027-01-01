@@ -30,7 +30,7 @@ vi.mock('@/lib/server/gmail', async (importOriginal) => {
   };
 });
 
-import { GmailError } from '@/lib/server/gmail';
+import { buildGmailMimeMessage, GmailError } from '@/lib/server/gmail';
 import { sendApprovedMessage } from '@/lib/server/outreachSend';
 
 const messageRecordId = '123e4567-e89b-42d3-a456-426614174000';
@@ -58,10 +58,10 @@ const baseRecord = {
   sent_at: null,
 };
 
-const fakeService = ({ record = baseRecord, attachments = [pdfAttachment], rpcData = baseRecord } = {}) => {
+const fakeService = ({ record = baseRecord, attachments = [pdfAttachment], rpcData = null } = {}) => {
   const updates = [];
   const service = {
-    rpc: vi.fn(async () => ({ data: rpcData, error: null })),
+    rpc: vi.fn(async () => ({ data: rpcData || record, error: null })),
     from: vi.fn((table) => {
       let operation = null;
       const chain = {
@@ -101,7 +101,15 @@ beforeEach(() => {
     accessToken: 'google-access-token',
     connection: { id: 'mailbox-1', email: 'owner@gmail.com' },
   });
-  mocks.gmailFetch.mockResolvedValue({ id: 'gmail-message-1', threadId: 'gmail-thread-1' });
+  mocks.gmailFetch.mockImplementation(async (path) => {
+    if (path === '/messages/send') return { id: 'gmail-message-1', threadId: 'gmail-thread-1' };
+    if (path.startsWith('/messages/gmail-message-1')) return {
+      id: 'gmail-message-1',
+      threadId: 'gmail-thread-1',
+      payload: { headers: [{ name: 'Message-ID', value: '<sent-message@example.com>' }] },
+    };
+    throw new Error(`Unexpected Gmail path ${path}`);
+  });
 });
 
 describe('Gmail durable sending lifecycle', () => {
@@ -112,6 +120,7 @@ describe('Gmail durable sending lifecycle', () => {
     expect(result.provider).toBe('gmail');
     expect(result.messageId).toBe('gmail-message-1');
     expect(result.conversationId).toBe('gmail-thread-1');
+    expect(result.internetMessageId).toBe('<sent-message@example.com>');
     expect(mocks.gmailFetch).toHaveBeenCalledWith('/messages/send', expect.objectContaining({ method: 'POST', accessToken: 'google-access-token' }));
     const raw = mocks.gmailFetch.mock.calls[0][1].body.raw;
     const mime = Buffer.from(raw, 'base64url').toString('utf8');
@@ -127,6 +136,35 @@ describe('Gmail durable sending lifecycle', () => {
     await expect(sendApprovedMessage({ accountId: 'account-1', userId: 'user-1', messageRecordId }))
       .rejects.toMatchObject({ code: 'message_not_due' });
     expect(mocks.gmailFetch).not.toHaveBeenCalled();
+  });
+
+  it('passes Gmail threading identifiers and RFC reply headers when present', async () => {
+    fakeService({
+      record: {
+        ...baseRecord,
+        conversation_id: 'gmail-thread-reply',
+        reply_to_internet_message_id: '<incoming@example.com>',
+      },
+    });
+    const result = await sendApprovedMessage({ accountId: 'account-1', userId: 'user-1', messageRecordId });
+    expect(result.success).toBe(true);
+    const requestBody = mocks.gmailFetch.mock.calls[0][1].body;
+    expect(requestBody.threadId).toBe('gmail-thread-reply');
+    const mime = Buffer.from(requestBody.raw, 'base64url').toString('utf8');
+    expect(mime).toContain('In-Reply-To: <incoming@example.com>');
+    expect(mime).toContain('References: <incoming@example.com>');
+  });
+
+
+  it('sanitizes newline injection from MIME subjects before encoding', () => {
+    const mime = buildGmailMimeMessage({
+      from: 'owner@gmail.com',
+      to: 'owner-controlled@example.com',
+      subject: 'Cleaning services\r\nBcc: attacker@example.com',
+      body: 'Controlled body',
+    });
+    expect(mime).not.toContain('\r\nBcc: attacker@example.com');
+    expect(mime).toContain('Subject: Cleaning services Bcc: attacker@example.com');
   });
 
   it('prevents duplicate provider attempts before calling Gmail', async () => {

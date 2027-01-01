@@ -86,8 +86,13 @@ describe('Microsoft Graph OAuth security helpers', () => {
       subject: 'Subject',
       body: 'Text body',
       attachments: [{ filename: 'capability.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-1') }],
+      inReplyTo: '<incoming@example.com>',
     });
     expect(payload.message.body.contentType).toBe('Text');
+    expect(payload.message.singleValueExtendedProperties).toEqual([
+      { id: 'String 0x1039', value: '<incoming@example.com>' },
+      { id: 'String 0x1042', value: '<incoming@example.com>' },
+    ]);
     expect(payload.message.attachments[0]).toMatchObject({
       '@odata.type': '#microsoft.graph.fileAttachment',
       name: 'capability.pdf',
