@@ -6,15 +6,7 @@ import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 import { useRouter } from 'next/navigation';
 
-const PIPELINE_STAGES = [
-  { id: 'new', label: 'New', color: '#6b7280', bgColor: '#f3f4f6' },
-  { id: 'contacted', label: 'Contacted', color: '#3b82f6', bgColor: '#eff6ff' },
-  { id: 'meeting_booked', label: 'Meeting Booked', color: '#8b5cf6', bgColor: '#f5f3ff' },
-  { id: 'walkthrough', label: 'Walkthrough', color: '#f59e0b', bgColor: '#fffbeb' },
-  { id: 'interested', label: 'Interested', color: '#06b6d4', bgColor: '#ecfeff' },
-  { id: 'won', label: 'Won', color: '#22c55e', bgColor: '#f0fdf4' },
-  { id: 'lost', label: 'Lost', color: '#ef4444', bgColor: '#fef2f2' },
-];
+import { PIPELINE_STAGES, normalizePipelineStatus, isClosedPipelineStatus } from '@/lib/salesPipeline';
 
 export default function PipelinePage() {
   const [leads, setLeads] = useState([]);
@@ -240,12 +232,12 @@ export default function PipelinePage() {
   const getStageCount = (stageId) => getLeadsByStage(stageId).length;
 
   const getTotalValue = () => {
-    return leads.filter(l => (l.status || 'new').toLowerCase() === 'won').length;
+    return leads.filter(l => normalizePipelineStatus(l.status) === 'won').length;
   };
 
   const getConversionRate = () => {
     if (leads.length === 0) return 0;
-    const won = leads.filter(l => (l.status || 'new').toLowerCase() === 'won').length;
+    const won = leads.filter(l => normalizePipelineStatus(l.status) === 'won').length;
     return ((won / leads.length) * 100).toFixed(1);
   };
 
@@ -453,7 +445,7 @@ export default function PipelinePage() {
                           </div>
                         )}
                         <select
-                          value={(lead.status || 'new').toLowerCase()}
+                          value={normalizePipelineStatus(lead.status)}
                           onChange={(e) => {
                             e.stopPropagation();
                             handleStatusChange(lead.id, e.target.value);
@@ -566,7 +558,7 @@ export default function PipelinePage() {
                           handleStatusChange(selectedLead.id, stage.id);
                           setSelectedLead({ ...selectedLead, status: stage.id });
                         }}
-                        className={(selectedLead.status || 'new').toLowerCase() === stage.id ? 'btn btn-primary' : 'btn btn-outline'}
+                        className={normalizePipelineStatus(selectedLead.status) === stage.id ? 'btn btn-primary' : 'btn btn-outline'}
                         style={{ fontSize: '12px', padding: '4px 10px' }}
                       >
                         {stage.label}
@@ -806,7 +798,7 @@ export default function PipelinePage() {
                     onClick={async () => {
                       if (!meetingDate) return;
                       const dateTime = meetingTime ? `${meetingDate}T${meetingTime}` : meetingDate;
-                      const newStatus = meetingType === 'meeting' ? 'meeting_booked' : 'walkthrough';
+                      const newStatus = 'walkthrough_scheduled';
                       
                       const saved = await saveLeadFields(selectedLead.id, {
                         status: newStatus,

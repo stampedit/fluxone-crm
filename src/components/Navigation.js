@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { getCurrentUser, logout, hasPermission, canAccessPage } from '@/services/authService';
+import ThemeToggle from '@/components/ThemeToggle';
 
 export default function Navigation() {
   const [user, setUser] = useState(null);
@@ -287,6 +288,7 @@ export default function Navigation() {
               )}
             </div>
           </div>
+          <ThemeToggle />
           <button
             onClick={handleLogout}
             className="sidebar-item"
@@ -343,6 +345,7 @@ export default function Navigation() {
             {getIcon('settings')}
             <span>Integrations</span>
           </button>
+          <ThemeToggle compact />
           <button type="button" className="mobile-more-item mobile-logout" onClick={handleLogout}>
             {getIcon('logout')}
             <span>Logout</span>
