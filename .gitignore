@@ -50,6 +50,9 @@ next-env.d.ts
 
 .vercel
 
+# local database backups
+/backups/
+
 # generated local test output
 test_output*.txt
 test_output*.json
