@@ -2265,9 +2265,11 @@ body[data-device="mobile"] .card-body h3 {
 .autopilot-stack { display: grid; gap: 12px; }
 .autopilot-empty { color: var(--text-muted); font-size: 13px; margin: 0; }
 .autopilot-assign-card { margin-bottom: 20px; }
-.autopilot-config { display: grid; gap: 14px; grid-template-columns: 1fr 180px; margin-bottom: 16px; }
+.autopilot-config { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 12px; }
 .autopilot-config label { color: var(--text-secondary); display: grid; font-size: 12px; font-weight: 650; gap: 7px; }
-.autopilot-config input { border: 1px solid var(--border); border-radius: 10px; font: inherit; padding: 10px 12px; }
+.autopilot-config input, .autopilot-config select { background: var(--bg-primary); border: 1px solid var(--border); border-radius: 10px; color: var(--text-primary); font: inherit; padding: 10px 12px; }
+.autopilot-settings-actions { align-items: center; margin-bottom: 16px; }
+.autopilot-settings-actions span { color: var(--text-muted); font-size: 12px; line-height: 1.45; }
 .autopilot-industries { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
 .autopilot-industries label { align-items: center; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 999px; display: inline-flex; font-size: 12px; font-weight: 600; gap: 7px; padding: 8px 11px; }
 .autopilot-lead-list { border: 1px solid var(--border); border-radius: 12px; display: grid; margin-bottom: 16px; max-height: 320px; overflow: auto; }

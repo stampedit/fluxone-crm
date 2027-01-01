@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { admin, createAccount, createUser } from '../helpers/supabase.mjs';
 import { prepareDueFollowUps } from '@/lib/server/followUps';
 import { prepareControlledTestMessage } from '@/lib/server/controlledTestMessage';
+import { processApprovedMessages } from '@/lib/server/outreachSend';
 
 let accountA, accountB, userA, userB, leadA, campaignA;
 
@@ -151,6 +152,25 @@ describe('Phase D approval integrity and controlled send eligibility', () => {
     const draft = await insertMessage({ campaign_id: paused.id });
     await approve(draft.id);
     expect(await claimRpc(draft.id)).toBeNull();
+  });
+
+  it('supports cancelled campaigns and blocks their approved messages from being claimed', async () => {
+    const cancelled = await insertCampaign(accountA.id, { status: 'cancelled', autopilot_enabled: false });
+    const draft = await insertMessage({ campaign_id: cancelled.id });
+    await approve(draft.id);
+    expect(await claimRpc(draft.id)).toBeNull();
+  });
+
+  it('does not pick up approved follow-ups before their scheduled time', async () => {
+    const draft = await insertMessage({ follow_up_number: 1 });
+    await approve(draft.id);
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const { error } = await admin().from('lead_messages')
+      .update({ scheduled_for: future })
+      .eq('id', draft.id);
+    expect(error).toBeNull();
+    const result = await processApprovedMessages({ accountId: accountA.id, userId: userA.id, limit: 10 });
+    expect(result.results.some((item) => item.id === draft.id)).toBe(false);
   });
 
   it('enforces the campaign daily sending limit', async () => {

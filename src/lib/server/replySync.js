@@ -53,16 +53,16 @@ const findOriginalMessage = async (service, { accountId, message }) => {
   return asArray(candidates).find((candidate) => normalizeSubject(candidate.subject) === normalized || normalized.includes(normalizeSubject(candidate.subject))) || null;
 };
 
-const pausePendingFollowUps = async (service, { accountId, originalMessageId }) => {
+const cancelPendingFollowUps = async (service, { accountId, originalMessageId }) => {
   const { error } = await service
     .from('lead_messages')
     .update({
-      status: 'draft',
+      status: 'cancelled',
       approved_at: null,
       approved_by: null,
       approval_fingerprint: null,
       scheduled_for: null,
-      error: 'A relevant reply paused this follow-up for human review.',
+      error: 'A relevant reply cancelled this pending follow-up.',
       updated_at: now(),
     })
     .eq('account_id', accountId)
@@ -190,7 +190,7 @@ const persistCorrelatedReply = async (service, { accountId, connection, provider
     .update({ replied_at: reply.received_at, status: 'sent', updated_at: now() })
     .eq('account_id', accountId)
     .eq('id', original.id);
-  await pausePendingFollowUps(service, { accountId, originalMessageId: original.id });
+  await cancelPendingFollowUps(service, { accountId, originalMessageId: original.id });
   await suppressSender(service, reply, classification);
   await updateLeadDisposition(service, reply, classification);
   await service.from('lead_activities').insert({

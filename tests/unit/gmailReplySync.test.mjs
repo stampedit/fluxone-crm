@@ -110,7 +110,7 @@ beforeEach(() => {
 });
 
 describe('Gmail reply synchronization', () => {
-  it('stores correlated Gmail replies, ignores outgoing messages and pauses follow-ups', async () => {
+  it('stores correlated Gmail replies, ignores outgoing messages and cancels follow-ups', async () => {
     const { writes } = fakeSupabase();
     const result = await syncGmailReplies({ accountId: 'account-1', limit: 10 });
     expect(result.scanned).toBe(1);
@@ -118,7 +118,7 @@ describe('Gmail reply synchronization', () => {
     expect(result.results[0].classification).toBe('opt_out');
     expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'insert' && write.value.provider === 'gmail')).toBe(true);
     expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'insert' && write.value.conversation_id === 'thread-1')).toBe(true);
-    expect(writes.some((write) => write.table === 'lead_messages' && write.operation === 'update' && write.value.status === 'draft')).toBe(true);
+    expect(writes.some((write) => write.table === 'lead_messages' && write.operation === 'update' && write.value.status === 'cancelled')).toBe(true);
     expect(writes.some((write) => write.table === 'contact_suppressions' && write.operation === 'upsert' && write.value.reason === 'opt_out')).toBe(true);
   });
 

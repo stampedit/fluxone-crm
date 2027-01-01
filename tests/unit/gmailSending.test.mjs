@@ -122,6 +122,13 @@ describe('Gmail durable sending lifecycle', () => {
     expect(mime).toContain(Buffer.from(pdfContent, 'base64').toString('base64'));
   });
 
+  it('blocks approved future follow-ups until their scheduled time', async () => {
+    fakeService({ record: { ...baseRecord, scheduled_for: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() } });
+    await expect(sendApprovedMessage({ accountId: 'account-1', userId: 'user-1', messageRecordId }))
+      .rejects.toMatchObject({ code: 'message_not_due' });
+    expect(mocks.gmailFetch).not.toHaveBeenCalled();
+  });
+
   it('prevents duplicate provider attempts before calling Gmail', async () => {
     fakeService({ record: { ...baseRecord, status: 'provider_accepted', provider_attempted_at: new Date().toISOString() } });
     await expect(sendApprovedMessage({ accountId: 'account-1', userId: 'user-1', messageRecordId }))

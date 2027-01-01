@@ -289,6 +289,9 @@ export async function sendApprovedMessage({ accountId, userId, messageRecordId }
   const existing = await loadMessage({ accountId, messageRecordId });
   validateMessageForSend(existing);
   if (existing.status !== 'approved' || !existing.approved_at || !existing.approved_by) throw notSendableError(existing);
+  if (existing.scheduled_for && new Date(existing.scheduled_for).getTime() > Date.now()) {
+    throw new OutreachSendError(409, 'message_not_due', 'This approved follow-up is not due yet and cannot enter the sending lifecycle.');
+  }
 
   if (process.env.OUTREACH_LIVE_SENDING_ENABLED !== 'true') {
     const allowed = String(process.env.OUTREACH_APPROVED_TEST_RECIPIENTS || '')
@@ -411,6 +414,7 @@ export async function processApprovedMessages({ accountId, userId, limit = 1 }) 
     .eq('account_id', accountId)
     .eq('status', 'approved')
     .eq('direction', 'outbound')
+    .or(`scheduled_for.is.null,scheduled_for.lte.${new Date().toISOString()}`)
     .order('approved_at', { ascending: true })
     .limit(max);
   if (error) throw new SendPersistenceError('Could not inspect approved outreach.', error);

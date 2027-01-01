@@ -31,6 +31,24 @@ describe('Autopilot deterministic research helpers', () => {
     expect(result.matchedIndustries).toContain('property_management');
   });
 
+  it('recognizes additional owner-selected target industries', () => {
+    const result = qualifyLead(
+      {
+        business_name: 'Sioux Falls Fitness Center',
+        category: 'fitness center',
+        city: 'Sioux Falls',
+        state: 'SD',
+        website: 'https://example.com',
+        email: 'office@example.com',
+      },
+      { pageTitle: 'Fitness center' },
+      [{ email: 'office@example.com', source: 'website', confidence: 0.9 }],
+      { target_industries: ['fitness_centers'], service_area: 'Sioux Falls, SD' },
+    );
+    expect(result.qualified).toBe(true);
+    expect(result.matchedIndustries).toContain('fitness_centers');
+  });
+
   it('does not qualify a lead without a usable public contact path', () => {
     const result = qualifyLead(
       { business_name: 'Sioux Falls Industrial Facility', category: 'warehouse', city: 'Sioux Falls', state: 'SD' },

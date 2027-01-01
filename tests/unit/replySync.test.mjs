@@ -85,13 +85,13 @@ beforeEach(() => {
 });
 
 describe('Microsoft reply synchronization', () => {
-  it('stores only correlated replies, suppresses opt-outs, and pauses pending follow-ups', async () => {
+  it('stores only correlated replies, suppresses opt-outs, and cancels pending follow-ups', async () => {
     const { writes } = fakeSupabase();
     const result = await syncMicrosoftReplies({ accountId: 'account-1', limit: 10 });
     expect(result.synced).toBe(1);
     expect(result.results[0].classification).toBe('opt_out');
     expect(writes.some((write) => write.table === 'outreach_replies' && write.operation === 'insert' && write.value.provider_message_id === 'inbox-1')).toBe(true);
-    expect(writes.some((write) => write.table === 'lead_messages' && write.operation === 'update' && write.value.status === 'draft')).toBe(true);
+    expect(writes.some((write) => write.table === 'lead_messages' && write.operation === 'update' && write.value.status === 'cancelled')).toBe(true);
     expect(writes.some((write) => write.table === 'contact_suppressions' && write.operation === 'upsert' && write.value.reason === 'opt_out')).toBe(true);
     expect(writes.some((write) => write.table === 'lead_activities' && write.operation === 'insert' && write.value.activity_type === 'reply_received')).toBe(true);
   });

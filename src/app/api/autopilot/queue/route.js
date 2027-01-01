@@ -22,6 +22,8 @@ export async function POST(request) {
         serviceArea: String(body.campaign?.serviceArea || 'Sioux Falls, SD').slice(0, 120),
         targetIndustries: Array.isArray(body.campaign?.targetIndustries) ? body.campaign.targetIndustries.map(String) : undefined,
         dailySendLimit,
+        followUpIntervals: body.campaign?.followUpIntervals,
+        initialMessageType: body.campaign?.initialMessageType,
       },
     });
     return NextResponse.json(result);

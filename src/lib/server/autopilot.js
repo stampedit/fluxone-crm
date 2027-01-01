@@ -12,6 +12,13 @@ const DEFAULT_INDUSTRIES = [
   'car_dealerships',
   'contractors',
   'industrial_facilities',
+  'medical_offices',
+  'dental_offices',
+  'fitness_centers',
+  'retail_stores',
+  'restaurants',
+  'financial_institutions',
+  'educational_facilities',
 ];
 const INDUSTRY_KEYWORDS = {
   property_management: ['property management', 'property manager', 'real estate', 'rental'],
@@ -20,7 +27,16 @@ const INDUSTRY_KEYWORDS = {
   car_dealerships: ['dealer', 'dealership', 'auto', 'automotive', 'cars'],
   contractors: ['contractor', 'construction', 'builder', 'remodel', 'roofing', 'plumbing', 'electric'],
   industrial_facilities: ['industrial', 'warehouse', 'factory', 'manufacturing', 'distribution'],
+  medical_offices: ['medical', 'clinic', 'healthcare', 'physician', 'urgent care'],
+  dental_offices: ['dental', 'dentist', 'orthodont', 'oral surgery'],
+  fitness_centers: ['fitness', 'gym', 'health club', 'athletic', 'training center', 'yoga'],
+  retail_stores: ['retail', 'store', 'shop', 'boutique', 'showroom', 'grocery'],
+  restaurants: ['restaurant', 'cafe', 'coffee', 'bar and grill', 'dining', 'bakery'],
+  financial_institutions: ['bank', 'credit union', 'financial', 'wealth management'],
+  educational_facilities: ['school', 'academy', 'education', 'learning center', 'college', 'daycare'],
 };
+const DEFAULT_FOLLOW_UP_INTERVALS = [4, 7, 9];
+const INITIAL_MESSAGE_TYPES = ['initial', 'shortDirect', 'walkthroughInvite', 'backupOffer'];
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const STRICT_EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const BAD_EMAIL_PARTS = ['noreply', 'no-reply', 'example.', 'domain.', 'sentry', 'wixpress', '.png', '.jpg', '.svg', 'schema.org', 'w3.org'];
@@ -140,6 +156,27 @@ export async function discoverContacts(lead, { fetchPage = defaultFetchPage, hun
   return { contacts: [...unique.values()], page };
 }
 
+const normalizeFollowUpIntervals = (value) => {
+  const intervals = asArray(value).map(Number).filter((item) => Number.isInteger(item) && item >= 1 && item <= 60).slice(0, 5);
+  return intervals.length ? intervals : DEFAULT_FOLLOW_UP_INTERVALS;
+};
+const normalizeInitialMessageType = (value) => INITIAL_MESSAGE_TYPES.includes(value) ? value : 'initial';
+const campaignConfigUpdates = (config = {}) => {
+  const targetIndustries = asArray(config.targetIndustries).length ? config.targetIndustries : DEFAULT_INDUSTRIES;
+  const followUpIntervals = normalizeFollowUpIntervals(config.followUpIntervals);
+  return {
+    service_area: String(config.serviceArea || 'Sioux Falls, SD').slice(0, 120),
+    target_industries: targetIndustries,
+    discovery_mode: 'manual',
+    outreach_mode: 'human_approval',
+    daily_send_limit: Math.min(Math.max(Number(config.dailySendLimit) || 10, 1), 100),
+    follow_up_intervals_business_days: followUpIntervals,
+    max_follow_ups: Math.min(followUpIntervals.length, 5),
+    initial_message_type: normalizeInitialMessageType(config.initialMessageType),
+    updated_at: now(),
+  };
+};
+
 export async function ensureAutopilotCampaign(client, accountId, config = {}) {
   const { data: existing, error } = await client
     .from('lead_campaigns')
@@ -148,17 +185,11 @@ export async function ensureAutopilotCampaign(client, accountId, config = {}) {
     .eq('name', CAMPAIGN_NAME)
     .maybeSingle();
   if (error) throw error;
-  const targetIndustries = asArray(config.targetIndustries).length ? config.targetIndustries : DEFAULT_INDUSTRIES;
-  const updates = {
-    service_area: config.serviceArea || 'Sioux Falls, SD',
-    target_industries: targetIndustries,
-    discovery_mode: 'manual',
-    outreach_mode: 'human_approval',
-    daily_send_limit: Number(config.dailySendLimit || 10),
-    status: 'active',
-    autopilot_enabled: true,
-    updated_at: now(),
-  };
+  const updates = campaignConfigUpdates(config);
+  if (!existing || existing.status === 'cancelled') {
+    updates.status = 'active';
+    updates.autopilot_enabled = true;
+  }
   if (existing) {
     const { data, error: updateError } = await client
       .from('lead_campaigns')
@@ -186,6 +217,15 @@ export async function ensureAutopilotCampaign(client, accountId, config = {}) {
 
 export async function assignLeadsToAutopilot({ client, accountId, leadIds, config = {} }) {
   const campaign = await ensureAutopilotCampaign(client, accountId, config);
+  const { error: requeueError } = await client
+    .from('autopilot_queue_items')
+    .update({ status: 'queued', stage: 'queued', attempts: 0, claimed_at: null, claimed_by: null, draft_message_id: null, last_error: null, updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('campaign_id', campaign.id)
+    .eq('status', 'skipped')
+    .eq('stage', 'cancelled')
+    .in('lead_id', leadIds);
+  if (requeueError) throw requeueError;
   const { data, error } = await client.rpc('enqueue_autopilot_leads', {
     p_account_id: accountId,
     p_campaign_id: campaign.id,
@@ -291,7 +331,7 @@ export async function processAutopilotQueue({
       const generated = generateMessage(lead, {
         tone: 'professional',
         angle: 'specificService',
-        messageType: 'initial',
+        messageType: campaign.initial_message_type || 'initial',
         ...outreachIdentity,
         senderCity: 'Sioux Falls',
       });
@@ -302,7 +342,7 @@ export async function processAutopilotQueue({
         campaign_id: item.campaign_id,
         subject: generated.subject,
         body: generated.body,
-        template_id: 'autopilot_mcs',
+        template_id: generated.meta?.industry || 'mcs-universal',
         status: 'draft',
         recipient_email: recipient || '',
         sender_email: selectedMailbox.email,
@@ -377,7 +417,8 @@ export async function getAutopilotState({ client, accountId }) {
   const items = asArray(queue).map((item) => ({ ...item, lead: leadById.get(item.lead_id) || null, draft: draftById.get(item.draft_message_id) || null }));
   const campaign = asArray(campaigns)[0] || null;
   const today = new Date().toDateString();
-  const followUps = asArray(messages).filter((message) => message.parent_message_id && ['scheduled', 'draft', 'approved'].includes(message.status));
+  const followUps = asArray(messages).filter((message) => message.parent_message_id && ['scheduled', 'draft', 'approved'].includes(message.status))
+    .map((message) => ({ ...message, lead: leadById.get(message.lead_id) || null }));
   const queueDraftIds = new Set(asArray(queue).map((item) => item.draft_message_id).filter(Boolean));
   const standalonePendingDrafts = asArray(messages).filter((message) => !message.parent_message_id
     && !queueDraftIds.has(message.id)
@@ -421,12 +462,58 @@ export async function getAutopilotState({ client, accountId }) {
   };
 }
 
+export async function saveAutopilotCampaignSettings({ client, accountId, config = {} }) {
+  const updates = campaignConfigUpdates(config);
+  const { data: existing, error: lookupError } = await client
+    .from('lead_campaigns')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('name', CAMPAIGN_NAME)
+    .maybeSingle();
+  if (lookupError) throw lookupError;
+  if (existing) {
+    const { data, error } = await client
+      .from('lead_campaigns')
+      .update(updates)
+      .eq('account_id', accountId)
+      .eq('id', existing.id)
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  }
+  const { data, error } = await client
+    .from('lead_campaigns')
+    .insert({
+      account_id: accountId,
+      name: CAMPAIGN_NAME,
+      description: 'Controlled draft generation for manually selected MCS prospects. No autonomous sending.',
+      status: 'draft',
+      autopilot_enabled: false,
+      ...updates,
+    })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
 export async function setCampaignPaused({ client, accountId, paused }) {
+  const { data: existing, error: lookupError } = await client
+    .from('lead_campaigns')
+    .select('*')
+    .eq('account_id', accountId)
+    .eq('name', CAMPAIGN_NAME)
+    .single();
+  if (lookupError) throw lookupError;
+  if (!paused && existing.status === 'cancelled') {
+    throw new Error('A cancelled campaign cannot be resumed. Assign leads again only when you intentionally want to start a new controlled campaign run.');
+  }
   const { data: campaign, error } = await client
     .from('lead_campaigns')
     .update({ status: paused ? 'paused' : 'active', autopilot_enabled: !paused, updated_at: now() })
     .eq('account_id', accountId)
-    .eq('name', CAMPAIGN_NAME)
+    .eq('id', existing.id)
     .select()
     .single();
   if (error) throw error;
@@ -439,6 +526,43 @@ export async function setCampaignPaused({ client, accountId, paused }) {
     .eq('campaign_id', campaign.id)
     .in('status', statuses);
   if (queueError) throw queueError;
+  return campaign;
+}
+
+export async function cancelAutopilotCampaign({ client, accountId }) {
+  const { data: campaign, error } = await client
+    .from('lead_campaigns')
+    .update({ status: 'cancelled', autopilot_enabled: false, updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('name', CAMPAIGN_NAME)
+    .select()
+    .single();
+  if (error) throw error;
+
+  const { error: queueError } = await client
+    .from('autopilot_queue_items')
+    .update({ status: 'skipped', stage: 'cancelled', last_error: 'Campaign cancelled by the owner.', updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('campaign_id', campaign.id)
+    .in('status', ['queued', 'researching', 'qualified', 'drafting', 'draft_ready', 'needs_revision', 'paused']);
+  if (queueError) throw queueError;
+
+  const { error: messageError } = await client
+    .from('lead_messages')
+    .update({
+      status: 'cancelled',
+      approved_at: null,
+      approved_by: null,
+      approval_fingerprint: null,
+      scheduled_for: null,
+      error: 'Campaign cancelled before sending.',
+      updated_at: now(),
+    })
+    .eq('account_id', accountId)
+    .eq('campaign_id', campaign.id)
+    .eq('direction', 'outbound')
+    .in('status', ['draft', 'scheduled', 'approved']);
+  if (messageError) throw messageError;
   return campaign;
 }
 
@@ -485,14 +609,28 @@ export async function reviewAutopilotDraft({ client, accountId, queueItemId, act
       .eq('account_id', accountId)
       .eq('id', item.id);
     if (queueError) throw queueError;
+  } else if (action === 'cancel') {
+    const { error: messageError } = await client
+      .from('lead_messages')
+      .update({ status: 'cancelled', approved_at: null, approved_by: null, approval_fingerprint: null, scheduled_for: null, error: 'Cancelled by the owner before sending.', updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', item.draft_message_id)
+      .in('status', ['draft', 'scheduled', 'approved']);
+    if (messageError) throw messageError;
+    const { error: queueError } = await client
+      .from('autopilot_queue_items')
+      .update({ status: 'skipped', stage: 'cancelled', updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', item.id);
+    if (queueError) throw queueError;
   } else {
     throw new Error('Unsupported review action.');
   }
   await recordActivity(client, {
     accountId,
     leadId: item.lead_id,
-    type: action === 'approve' ? 'autopilot_draft_approved' : 'autopilot_revision_requested',
-    description: action === 'approve' ? 'Draft approved for a later controlled send.' : 'Draft sent back for revision.',
+    type: action === 'approve' ? 'autopilot_draft_approved' : action === 'cancel' ? 'autopilot_draft_cancelled' : 'autopilot_revision_requested',
+    description: action === 'approve' ? 'Draft approved for a later controlled send.' : action === 'cancel' ? 'Draft cancelled before sending.' : 'Draft sent back for revision.',
     metadata: { queue_item_id: item.id, draft_message_id: item.draft_message_id },
   });
   return item;
@@ -521,13 +659,13 @@ export async function reviewStandaloneMessage({ client, accountId, messageId, ac
   if (linkedQueueItem) throw new Error('This draft belongs to an Autopilot queue item and must be reviewed through that queue item.');
 
   if (action === 'approve') {
-    if (message.status !== 'draft') throw new Error('Only drafts awaiting approval can be approved.');
+    if (!['draft', 'scheduled'].includes(message.status)) throw new Error('Only drafts awaiting approval can be approved.');
     const { error: updateError } = await client
       .from('lead_messages')
       .update({ status: 'approved', approved_at: now(), approved_by: userId, updated_at: now() })
       .eq('account_id', accountId)
       .eq('id', messageId)
-      .eq('status', 'draft')
+      .in('status', ['draft', 'scheduled'])
       .select('id')
       .single();
     if (updateError) throw updateError;
@@ -542,6 +680,17 @@ export async function reviewStandaloneMessage({ client, accountId, messageId, ac
       .select('id')
       .single();
     if (updateError) throw updateError;
+  } else if (action === 'cancel') {
+    if (!['draft', 'scheduled', 'approved'].includes(message.status)) throw new Error('Only an unsent pending message can be cancelled.');
+    const { error: updateError } = await client
+      .from('lead_messages')
+      .update({ status: 'cancelled', approved_at: null, approved_by: null, approval_fingerprint: null, scheduled_for: null, error: 'Cancelled by the owner before sending.', updated_at: now() })
+      .eq('account_id', accountId)
+      .eq('id', messageId)
+      .in('status', ['draft', 'scheduled', 'approved'])
+      .select('id')
+      .single();
+    if (updateError) throw updateError;
   } else {
     throw new Error('Unsupported review action.');
   }
@@ -549,11 +698,11 @@ export async function reviewStandaloneMessage({ client, accountId, messageId, ac
   await recordActivity(client, {
     accountId,
     leadId: message.lead_id,
-    type: action === 'approve' ? 'outreach_message_approved' : 'outreach_revision_requested',
-    description: action === 'approve' ? 'Message approved for a later controlled send.' : 'Message sent back for revision.',
+    type: action === 'approve' ? 'outreach_message_approved' : action === 'cancel' ? 'outreach_message_cancelled' : 'outreach_revision_requested',
+    description: action === 'approve' ? 'Message approved for a later controlled send.' : action === 'cancel' ? 'Message cancelled before sending.' : 'Message sent back for revision.',
     metadata: { message_id: messageId },
   });
   return message;
 }
 
-export { CAMPAIGN_NAME, DEFAULT_INDUSTRIES, normalizeLead };
+export { CAMPAIGN_NAME, DEFAULT_INDUSTRIES, DEFAULT_FOLLOW_UP_INTERVALS, INITIAL_MESSAGE_TYPES, normalizeLead };
