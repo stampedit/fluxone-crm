@@ -1,12 +1,12 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getLeads, updateLead, deleteLead, convertLeadToClient, getLeadGroups, addLeadGroup, deleteLeadGroup } from '@/services/supabaseService';
+import { getLeads, updateLead, deleteLead, convertLeadToClient, getLeadGroups, addLeadGroup, deleteLeadGroup, getLeadTimeline } from '@/services/supabaseService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 import { useRouter } from 'next/navigation';
 
-import { PIPELINE_STAGES, normalizePipelineStatus, isClosedPipelineStatus } from '@/lib/salesPipeline';
+import { PIPELINE_STAGES, normalizePipelineStatus } from '@/lib/salesPipeline';
 
 export default function PipelinePage() {
   const [leads, setLeads] = useState([]);
@@ -15,6 +15,10 @@ export default function PipelinePage() {
   const [selectedLead, setSelectedLead] = useState(null);
   const [showDetails, setShowDetails] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [viewMode, setViewMode] = useState('kanban');
+  const [selectedLeadIds, setSelectedLeadIds] = useState([]);
+  const [bulkStatus, setBulkStatus] = useState('qualified');
+  const [bulkUpdating, setBulkUpdating] = useState(false);
   const [dragOverStage, setDragOverStage] = useState(null);
   const [groups, setGroups] = useState([]);
   const [selectedGroup, setSelectedGroup] = useState(null);
@@ -26,7 +30,9 @@ export default function PipelinePage() {
   const [leadTags, setLeadTags] = useState({});
   const [newTag, setNewTag] = useState('');
   const [followUpDate, setFollowUpDate] = useState('');
-  const [activities, setActivities] = useState({});
+  const [timeline, setTimeline] = useState([]);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [outcomeReason, setOutcomeReason] = useState('');
   const [showMeetingModal, setShowMeetingModal] = useState(false);
   const [meetingDate, setMeetingDate] = useState('');
   const [meetingTime, setMeetingTime] = useState('');
@@ -48,6 +54,27 @@ export default function PipelinePage() {
     } catch {
       return null;
     }
+  };
+
+  const openLeadDetails = async (lead) => {
+    setSelectedLead(lead);
+    setOutcomeReason(lead.status === 'won' ? (lead.won_reason || '') : lead.status === 'lost' ? (lead.lost_reason || '') : '');
+    setShowDetails(true);
+    setTimeline([]);
+    setTimelineLoading(true);
+    try {
+      setTimeline(await getLeadTimeline(lead.id));
+    } catch {
+      setTimeline([]);
+    } finally {
+      setTimelineLoading(false);
+    }
+  };
+
+  const updateCommercialField = (field, value) => {
+    if (!selectedLead) return;
+    const numericFields = ['estimated_value', 'monthly_recurring_revenue', 'proposal_value'];
+    saveLeadFields(selectedLead.id, { [field]: numericFields.includes(field) ? Number(value) || 0 : value });
   };
 
   const fetchGroups = async () => {
@@ -123,6 +150,9 @@ export default function PipelinePage() {
       setLeads(leadsArray);
       setLeadNotes(Object.fromEntries(leadsArray.map(l => [l.id, Array.isArray(l.note_entries) ? l.note_entries : []])));
       setLeadTags(Object.fromEntries(leadsArray.map(l => [l.id, Array.isArray(l.tags) ? l.tags : []])));
+      const requestedLeadId = new URLSearchParams(window.location.search).get('lead');
+      const requestedLead = requestedLeadId ? leadsArray.find((lead) => String(lead.id) === requestedLeadId) : null;
+      if (requestedLead) openLeadDetails(requestedLead);
     } catch (error) {
       console.error('Error fetching leads:', error);
       setLeads([]);
@@ -179,6 +209,13 @@ export default function PipelinePage() {
   };
 
   const isMobile = () => typeof window !== 'undefined' && window.innerWidth < 768;
+  const dateTimeLocalValue = (value) => {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const offset = date.getTimezoneOffset() * 60000;
+    return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+  };
 
   const handleDeleteLead = async (leadId) => {
     if (!isMobile() && !confirm('Delete this lead permanently?')) return;
@@ -207,10 +244,8 @@ export default function PipelinePage() {
 
   const getLeadsByStage = (stageId) => {
     return leads.filter(l => {
-      const status = (l.status || 'new').toLowerCase();
-      const matchesStage = stageId === 'new' 
-        ? status === 'new' || status === 'lead' || status === 'no email found'
-        : status === stageId;
+      const status = normalizePipelineStatus(l.status);
+      const matchesStage = status === stageId;
       
       if (!matchesStage) return false;
       
@@ -230,6 +265,32 @@ export default function PipelinePage() {
   };
 
   const getStageCount = (stageId) => getLeadsByStage(stageId).length;
+  const visibleLeads = PIPELINE_STAGES.flatMap((stage) => getLeadsByStage(stage.id))
+    .filter((lead, index, array) => array.findIndex((candidate) => candidate.id === lead.id) === index);
+
+  const toggleLeadSelection = (leadId) => {
+    setSelectedLeadIds((current) => current.includes(leadId) ? current.filter((id) => id !== leadId) : [...current, leadId]);
+  };
+
+  const applyBulkStatus = async () => {
+    if (!selectedLeadIds.length || bulkUpdating) return;
+    setBulkUpdating(true);
+    const previous = leads;
+    setLeads((current) => current.map((lead) => selectedLeadIds.includes(lead.id) ? { ...lead, status: bulkStatus } : lead));
+    const results = await Promise.all(selectedLeadIds.map(async (leadId) => ({ leadId, saved: await updateLead(leadId, { status: bulkStatus }).catch(() => null) })));
+    const failedIds = new Set(results.filter((result) => !result.saved).map((result) => result.leadId));
+    if (failedIds.size) {
+      setLeads((current) => current.map((lead) => {
+        if (!failedIds.has(lead.id)) return lead;
+        return { ...lead, status: previous.find((candidate) => candidate.id === lead.id)?.status || lead.status };
+      }));
+      alert(`${failedIds.size} lead${failedIds.size === 1 ? '' : 's'} could not be updated. Successful updates were preserved.`);
+      setSelectedLeadIds((current) => current.filter((id) => failedIds.has(id)));
+    } else {
+      setSelectedLeadIds([]);
+    }
+    setBulkUpdating(false);
+  };
 
   const getTotalValue = () => {
     return leads.filter(l => normalizePipelineStatus(l.status) === 'won').length;
@@ -333,6 +394,23 @@ export default function PipelinePage() {
           </div>
         </div>
 
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '16px' }}>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <button type="button" className={viewMode === 'kanban' ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'} onClick={() => setViewMode('kanban')}>Kanban</button>
+            <button type="button" className={viewMode === 'list' ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'} onClick={() => setViewMode('list')}>List</button>
+          </div>
+          {viewMode === 'list' && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{selectedLeadIds.length} selected</span>
+              <select value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)} className="input" style={{ width: 'auto', minWidth: '170px', padding: '7px 10px', fontSize: '12px' }}>
+                {PIPELINE_STAGES.map((stage) => <option key={stage.id} value={stage.id}>Move to {stage.shortLabel}</option>)}
+              </select>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulkStatus} disabled={!selectedLeadIds.length || bulkUpdating}>{bulkUpdating ? 'Updating...' : 'Apply to selected'}</button>
+            </div>
+          )}
+        </div>
+
+        {viewMode === 'kanban' && (
         <div style={{ display: 'flex', gap: '16px', overflowX: 'auto', paddingBottom: '16px', minHeight: '500px' }}>
           {PIPELINE_STAGES.map(stage => {
             const stageLeads = getLeadsByStage(stage.id);
@@ -394,10 +472,7 @@ export default function PipelinePage() {
                       key={lead.id}
                       draggable
                       onDragStart={(e) => handleDragStart(e, lead)}
-                      onClick={() => {
-                        setSelectedLead(lead);
-                        setShowDetails(true);
-                      }}
+                      onClick={() => openLeadDetails(lead)}
                       className="card"
                       style={{
                         cursor: 'grab',
@@ -466,6 +541,45 @@ export default function PipelinePage() {
             );
           })}
         </div>
+        )}
+
+        {viewMode === 'list' && (
+          <div className="card" style={{ marginBottom: '20px', overflow: 'hidden' }}>
+            <div className="card-body" style={{ padding: 0, overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '880px' }}>
+                <thead>
+                  <tr style={{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '.06em' }}>
+                    <th style={{ padding: '12px', textAlign: 'left' }}><input type="checkbox" aria-label="Select all visible leads" checked={visibleLeads.length > 0 && visibleLeads.every((lead) => selectedLeadIds.includes(lead.id))} onChange={(e) => setSelectedLeadIds(e.target.checked ? visibleLeads.map((lead) => lead.id) : [])} /></th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Business</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Stage</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Contact</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>MRR</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Follow-up</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Next action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleLeads.map((lead) => (
+                    <tr key={lead.id} onClick={() => openLeadDetails(lead)} style={{ borderTop: '1px solid var(--border-light)', cursor: 'pointer' }}>
+                      <td style={{ padding: '12px' }} onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${lead.business_name || 'lead'}`} checked={selectedLeadIds.includes(lead.id)} onChange={() => toggleLeadSelection(lead.id)} /></td>
+                      <td style={{ padding: '12px' }}><strong>{lead.business_name || 'Unknown'}</strong><br /><small style={{ color: 'var(--text-muted)' }}>{lead.city || ''}{lead.city && lead.state ? ', ' : ''}{lead.state || ''}</small></td>
+                      <td style={{ padding: '12px' }} onClick={(e) => e.stopPropagation()}>
+                        <select value={normalizePipelineStatus(lead.status)} onChange={(e) => handleStatusChange(lead.id, e.target.value)} className="input" style={{ minWidth: '150px', padding: '5px 8px', fontSize: '12px' }}>
+                          {PIPELINE_STAGES.map((stage) => <option key={stage.id} value={stage.id}>{stage.shortLabel}</option>)}
+                        </select>
+                      </td>
+                      <td style={{ padding: '12px' }}><small>{lead.email || lead.phone || 'No public contact'}</small></td>
+                      <td style={{ padding: '12px' }}>${Number(lead.monthly_recurring_revenue || 0).toLocaleString()}</td>
+                      <td style={{ padding: '12px' }}><small>{lead.follow_up_date ? new Date(lead.follow_up_date).toLocaleDateString() : '—'}</small></td>
+                      <td style={{ padding: '12px' }}><small>{lead.next_action || '—'}</small></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {visibleLeads.length === 0 && <p style={{ padding: '24px', color: 'var(--text-muted)', textAlign: 'center' }}>No leads match the current filters.</p>}
+            </div>
+          </div>
+        )}
 
         {leads.length === 0 && !loading && (
           <div className="card" style={{ textAlign: 'center', padding: '40px', marginTop: '24px' }}>
@@ -605,6 +719,63 @@ export default function PipelinePage() {
                   </div>
                 </div>
 
+                {/* Commercial details */}
+                <div className="lead-detail-section">
+                  <p className="lead-detail-label">Sales Details</p>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Industry
+                      <input key={`industry-${selectedLead.id}`} type="text" defaultValue={selectedLead.industry || selectedLead.category || ''} onBlur={(e) => updateCommercialField('industry', e.target.value)} className="input" placeholder="Commercial office" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Estimated contract value
+                      <input key={`estimated-${selectedLead.id}-${selectedLead.estimated_value || 0}`} type="number" min="0" step="50" defaultValue={selectedLead.estimated_value || 0} onBlur={(e) => updateCommercialField('estimated_value', e.target.value)} className="input" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Monthly recurring revenue
+                      <input key={`mrr-${selectedLead.id}-${selectedLead.monthly_recurring_revenue || 0}`} type="number" min="0" step="50" defaultValue={selectedLead.monthly_recurring_revenue || 0} onBlur={(e) => updateCommercialField('monthly_recurring_revenue', e.target.value)} className="input" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Proposal value
+                      <input key={`proposal-${selectedLead.id}-${selectedLead.proposal_value || 0}`} type="number" min="0" step="50" defaultValue={selectedLead.proposal_value || 0} onBlur={(e) => updateCommercialField('proposal_value', e.target.value)} className="input" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Walkthrough / meeting time
+                      <input key={`walkthrough-${selectedLead.id}-${selectedLead.walkthrough_at || ''}`} type="datetime-local" defaultValue={dateTimeLocalValue(selectedLead.walkthrough_at)} onBlur={(e) => updateCommercialField('walkthrough_at', e.target.value ? new Date(e.target.value).toISOString() : null)} className="input" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Proposal sent date
+                      <input key={`proposal-date-${selectedLead.id}-${selectedLead.proposal_sent_at || ''}`} type="date" defaultValue={selectedLead.proposal_sent_at ? new Date(selectedLead.proposal_sent_at).toISOString().slice(0, 10) : ''} onBlur={(e) => updateCommercialField('proposal_sent_at', e.target.value ? new Date(`${e.target.value}T12:00:00`).toISOString() : null)} className="input" />
+                    </label>
+                    <label style={{ gridColumn: 'span 2', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Next action
+                      <input key={`next-action-${selectedLead.id}`} type="text" defaultValue={selectedLead.next_action || ''} onBlur={(e) => updateCommercialField('next_action', e.target.value)} className="input" placeholder="Call after walkthrough, send proposal, confirm decision..." />
+                    </label>
+                  </div>
+                </div>
+
+                {(normalizePipelineStatus(selectedLead.status) === 'won' || normalizePipelineStatus(selectedLead.status) === 'lost') && (
+                  <div className="lead-detail-section">
+                    <p className="lead-detail-label">{normalizePipelineStatus(selectedLead.status) === 'won' ? 'Won reason' : 'Lost reason'}</p>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <input
+                        type="text"
+                        value={outcomeReason}
+                        onChange={(e) => setOutcomeReason(e.target.value)}
+                        className="input"
+                        placeholder={normalizePipelineStatus(selectedLead.status) === 'won' ? 'Why did they choose MCS?' : 'Why was the contract lost?'}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => updateCommercialField(normalizePipelineStatus(selectedLead.status) === 'won' ? 'won_reason' : 'lost_reason', outcomeReason)}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Contact Info */}
                 <div className="lead-detail-section">
                   <p className="lead-detail-label">Contact Information</p>
@@ -682,6 +853,33 @@ export default function PipelinePage() {
                     />
                     <button onClick={() => handleAddNote(selectedLead.id)} className="btn btn-outline btn-sm">Add Note</button>
                   </div>
+                </div>
+
+                {/* Communication and sales timeline */}
+                <div className="lead-detail-section">
+                  <p className="lead-detail-label">Communication History</p>
+                  {timelineLoading ? (
+                    <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Loading complete lead timeline...</p>
+                  ) : timeline.length === 0 ? (
+                    <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>No outreach, replies or sales activity recorded yet.</p>
+                  ) : (
+                    <div style={{ maxHeight: '280px', overflowY: 'auto', paddingRight: '4px' }}>
+                      {timeline.map((item) => (
+                        <div key={item.id} style={{ borderLeft: `3px solid ${item.type === 'reply' ? 'var(--success)' : item.type === 'message' ? 'var(--primary)' : 'var(--border)'}`, padding: '8px 0 8px 12px', marginBottom: '8px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'baseline' }}>
+                            <strong style={{ fontSize: '12px', color: 'var(--text-primary)', textTransform: 'capitalize' }}>{item.title}</strong>
+                            <small style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{item.timestamp ? new Date(item.timestamp).toLocaleString() : ''}</small>
+                          </div>
+                          {item.subject && <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '4px 0 0', fontWeight: 600 }}>{item.subject}</p>}
+                          {item.body && <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>{String(item.body).slice(0, 260)}{String(item.body).length > 260 ? '…' : ''}</p>}
+                          <small style={{ display: 'block', color: 'var(--text-muted)', fontSize: '11px', marginTop: '4px' }}>
+                            {[item.provider, item.status, item.sender ? `from ${item.sender}` : '', item.recipient ? `to ${item.recipient}` : ''].filter(Boolean).join(' · ')}
+                          </small>
+                          {item.error && <small style={{ display: 'block', color: 'var(--error)', fontSize: '11px', marginTop: '3px' }}>{item.error}</small>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Actions */}
@@ -802,7 +1000,9 @@ export default function PipelinePage() {
                       
                       const saved = await saveLeadFields(selectedLead.id, {
                         status: newStatus,
+                        walkthrough_at: new Date(dateTime).toISOString(),
                         follow_up_date: dateTime,
+                        next_action: meetingType === 'walkthrough' ? 'Complete walkthrough and prepare proposal' : 'Complete meeting and agree on next step',
                         schedule_notes: meetingNotes
                       });
                       if (saved) setShowMeetingModal(false);

@@ -74,8 +74,27 @@ export const buildLeadRow = (leadData, accountId) => ({
   reviews_count: leadData.rating_count || leadData.reviews_count || 0,
   email_confidence: leadData.email_confidence || 0,
   lead_source: leadData.source || leadData.lead_source || 'manual',
-  estimated_value: leadData.estimated_value || 0,
+  estimated_value: leadData.estimated_value || leadData.estimatedValue || 0,
+  monthly_recurring_revenue: leadData.monthly_recurring_revenue || leadData.monthlyRecurringRevenue || 0,
+  proposal_value: leadData.proposal_value || leadData.proposalValue || 0,
+  industry: leadData.industry || '',
+  lead_score: leadData.lead_score || leadData.leadScore || 0,
   tags: leadData.tags || [],
+  domain: leadData.domain || '',
+  city: leadData.city || '',
+  state: leadData.state || '',
+  zip: leadData.zip || '',
+  primary_contact_name: leadData.primary_contact_name || leadData.primaryContactName || '',
+  primary_contact_title: leadData.primary_contact_title || leadData.primaryContactTitle || '',
+  primary_contact_email: leadData.primary_contact_email || leadData.primaryContactEmail || '',
+  primary_contact_phone: leadData.primary_contact_phone || leadData.primaryContactPhone || '',
+  primary_contact_linkedin: leadData.primary_contact_linkedin || leadData.primaryContactLinkedin || '',
+  contacts: leadData.contacts || null,
+  opening_hours: leadData.opening_hours || null,
+  reviews: leadData.reviews || null,
+  google_url: leadData.google_url || leadData.googleUrl || '',
+  follow_up_date: leadData.follow_up_date || leadData.followUpDate || null,
+  note_entries: leadData.note_entries || [],
   account_id: accountId,
   created_at: now(),
   updated_at: now(),
@@ -184,6 +203,7 @@ export const buildClientRow = (clientData, accountId) => ({
   service_type: clientData.serviceType || clientData.service_type || '',
   frequency: clientData.frequency || '',
   pricing: clientData.monthlyRevenue || clientData.pricing || 0,
+  notes: clientData.notes || '',
   account_id: accountId,
   created_at: now(),
   updated_at: now(),
@@ -228,17 +248,19 @@ export const deleteClient = async (id) => {
 
 // LEAD CONVERSION & BULK CLEANUP
 export const convertLeadToClient = async (lead) => {
+  const monthlyRevenue = Number(lead.monthly_recurring_revenue || lead.monthlyRecurringRevenue || lead.estimated_value || 0) || 0
   const newClient = await addClient({
     businessName: lead.business_name || lead.businessName || '',
-    contactName: lead.contact_name || lead.contactName || '',
-    email: lead.email || '',
-    phone: lead.phone || '',
+    contactName: lead.contact_name || lead.contactName || lead.primary_contact_name || '',
+    email: lead.email || lead.primary_contact_email || '',
+    phone: lead.phone || lead.primary_contact_phone || '',
     address: lead.address || '',
     serviceType: 'Regular Cleaning',
     frequency: 'Weekly',
-    monthlyRevenue: 0,
+    monthlyRevenue,
+    notes: lead.won_reason ? `Won reason: ${lead.won_reason}` : '',
   })
-  await updateLead(lead.id, { status: 'client' })
+  await updateLead(lead.id, { status: 'won', monthly_recurring_revenue: monthlyRevenue })
   return newClient.data
 }
 
@@ -443,6 +465,77 @@ export const deleteInvoice = async (id) => {
     const { error } = await supabase.from('invoices').delete().eq('id', id).eq('account_id', accountId)
     if (error) throw error
     return true
+  })
+}
+
+// Complete lead communication and sales timeline. The browser only reads rows
+// allowed by workspace RLS; server automation writes the underlying activity rows.
+export const getLeadTimeline = async (leadId) => {
+  requireDbId('load lead timeline', leadId)
+  const accountId = requireAccountId('load lead timeline')
+  return run('load lead timeline', async () => {
+    const [activitiesResult, messagesResult, repliesResult] = await Promise.all([
+      supabase
+        .from('lead_activities')
+        .select('id,lead_id,activity_type,description,metadata,created_at')
+        .eq('account_id', accountId)
+        .eq('lead_id', leadId)
+        .order('created_at', { ascending: false })
+        .limit(80),
+      supabase
+        .from('lead_messages')
+        .select('id,lead_id,subject,body,status,direction,provider,recipient_email,sender_email,created_at,sent_at,provider_accepted_at,error')
+        .eq('account_id', accountId)
+        .eq('lead_id', leadId)
+        .order('created_at', { ascending: false })
+        .limit(80),
+      supabase
+        .from('outreach_replies')
+        .select('id,lead_id,sender_email,subject,body_preview,classification,disposition,received_at,provider')
+        .eq('account_id', accountId)
+        .eq('lead_id', leadId)
+        .order('received_at', { ascending: false })
+        .limit(80),
+    ])
+    if (activitiesResult.error) throw activitiesResult.error
+    if (messagesResult.error) throw messagesResult.error
+    if (repliesResult.error) throw repliesResult.error
+
+    const items = [
+      ...(activitiesResult.data || []).map((item) => ({
+        id: `activity-${item.id}`,
+        type: 'activity',
+        timestamp: item.created_at,
+        title: String(item.activity_type || 'activity').replace(/_/g, ' '),
+        body: item.description || '',
+        metadata: item.metadata || {},
+      })),
+      ...(messagesResult.data || []).map((item) => ({
+        id: `message-${item.id}`,
+        type: item.direction === 'inbound' ? 'reply' : 'message',
+        timestamp: item.provider_accepted_at || item.sent_at || item.created_at,
+        title: item.direction === 'inbound' ? 'Inbound message' : `Outreach ${String(item.status || '').replace(/_/g, ' ')}`,
+        subject: item.subject,
+        body: item.body,
+        provider: item.provider,
+        status: item.status,
+        sender: item.sender_email,
+        recipient: item.recipient_email,
+        error: item.error,
+      })),
+      ...(repliesResult.data || []).map((item) => ({
+        id: `reply-${item.id}`,
+        type: 'reply',
+        timestamp: item.received_at,
+        title: `Prospect reply · ${String(item.classification || 'needs review').replace(/_/g, ' ')}`,
+        subject: item.subject,
+        body: item.body_preview,
+        provider: item.provider,
+        status: item.disposition,
+        sender: item.sender_email,
+      })),
+    ]
+    return items.sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0))
   })
 }
 
