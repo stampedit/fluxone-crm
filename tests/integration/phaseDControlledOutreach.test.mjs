@@ -161,6 +161,16 @@ describe('Phase D approval integrity and controlled send eligibility', () => {
     expect(await claimRpc(draft.id)).toBeNull();
   });
 
+  it('processes only an explicitly selected approved message', async () => {
+    const first = await insertMessage({ recipient_email: `first-${randomUUID()}@controlled.test` });
+    const second = await insertMessage({ recipient_email: `second-${randomUUID()}@controlled.test` });
+    await approve(first.id);
+    await approve(second.id);
+    const result = await processApprovedMessages({ accountId: accountA.id, userId: userA.id, limit: 10, messageId: second.id });
+    expect(result.processed).toBe(1);
+    expect(result.results[0].id).toBe(second.id);
+  });
+
   it('does not pick up approved follow-ups before their scheduled time', async () => {
     const draft = await insertMessage({ follow_up_number: 1 });
     await approve(draft.id);

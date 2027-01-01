@@ -441,9 +441,12 @@ export async function sendApprovedMessage({ accountId, userId, messageRecordId }
   return { success: true, ...outcome, messageRecord };
 }
 
-export async function processApprovedMessages({ accountId, userId, limit = 1 }) {
+export async function processApprovedMessages({ accountId, userId, limit = 1, messageId = null }) {
   const max = Math.min(Math.max(Number(limit) || 1, 1), 10);
-  const { data, error } = await service()
+  if (messageId && !UUID_PATTERN.test(String(messageId))) {
+    throw new OutreachSendError(400, 'invalid_message_record', 'The selected durable message record is invalid.');
+  }
+  let query = service()
     .from('lead_messages')
     .select('id')
     .eq('account_id', accountId)
@@ -452,6 +455,8 @@ export async function processApprovedMessages({ accountId, userId, limit = 1 }) 
     .or(`scheduled_for.is.null,scheduled_for.lte.${new Date().toISOString()}`)
     .order('approved_at', { ascending: true })
     .limit(max);
+  if (messageId) query = query.eq('id', messageId);
+  const { data, error } = await query;
   if (error) throw new SendPersistenceError('Could not inspect approved outreach.', error);
 
   const results = [];
