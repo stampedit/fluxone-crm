@@ -6,7 +6,7 @@ const signIn = async (page) => {
   await page.getByPlaceholder('Enter your password').fill(process.env.FLUXONE_E2E_PASSWORD);
   await page.getByRole('button', { name: /^sign in$/i }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /attention today/i })).toBeVisible();
 };
 
 test.describe('FluxOne messaging shell', () => {

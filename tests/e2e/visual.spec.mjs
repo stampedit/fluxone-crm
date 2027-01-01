@@ -7,11 +7,11 @@ const signIn = async (page) => {
   await page.getByPlaceholder('Enter your password').fill(process.env.FLUXONE_E2E_PASSWORD);
   await page.getByRole('button', { name: /^sign in$/i }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /attention today/i })).toBeVisible();
 };
 
 const screens = [
-  ['overview', '/', 'CRM Dashboard'],
+  ['overview', '/', /attention today/i],
   ['lead-finder', '/lead-finder', 'Lead Finder'],
   ['messages-composer', '/messages', 'Messages', '.lead-option'],
   ['integrations', '/integrations', 'Integrations'],
@@ -23,10 +23,29 @@ const screens = [
 test('captures the approved FluxOne screens on desktop and mobile', async ({ page }, testInfo) => {
   await signIn(page);
   const screenshotDirectory = testInfo.outputPath('screenshots');
+  const isMobile = testInfo.project.name === 'mobile-chromium';
+
+  if (isMobile) await page.getByRole('button', { name: 'More' }).click();
+  const themeScope = isMobile ? page.locator('.mobile-more-panel') : page.locator('.crm-sidebar');
+  const themeToggle = themeScope.locator('.theme-toggle');
+  await expect(themeToggle).toBeVisible();
+  await themeToggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await themeToggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.screenshot({ path: path.join(screenshotDirectory, `${testInfo.project.name}-overview-dark.png`), fullPage: true });
+  await themeToggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme-mode', 'system');
+  if (isMobile) await page.getByRole('button', { name: 'Close' }).click();
 
   for (const [name, route, heading, readySelector] of screens) {
     await page.goto(route);
     await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    if (name === 'overview') {
+      await expect(page.getByRole('button', { name: /Find leads/i })).toBeVisible();
+      await expect(page.getByText(/Metrics generated from live workspace data/i)).toBeVisible();
+      await expect(page.getByText(/Won monthly recurring revenue/i)).toBeVisible();
+    }
     if (readySelector) await expect(page.locator(readySelector)).toBeVisible();
     if (name === 'messages-composer') {
       await page.locator('.lead-option').first().click();
