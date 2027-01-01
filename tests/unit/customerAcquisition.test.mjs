@@ -74,3 +74,39 @@ describe('agent action surface', () => {
     expect(send.description).toContain('confirmExternalCommunication=true');
   });
 });
+
+describe('lead discovery qualification and dedupe helpers', () => {
+  it('prioritizes leads with verified contact paths and public business information', async () => {
+    const { qualifyBusiness } = await import('@/lib/leadQualification');
+    const strong = qualifyBusiness({
+      name: 'Downtown Commercial Office',
+      email: 'office@example.com',
+      phone: '(605) 555-0100',
+      website: 'example.com',
+      contacts: [{ name: 'Facilities Manager' }],
+      rating: 4.4,
+      user_ratings_total: 25,
+      types: ['office'],
+    }, 'commercial offices');
+    expect(strong.qualified).toBe(true);
+    expect(strong.priority).toBe('High');
+
+    const weak = qualifyBusiness({ name: 'Unknown Business' }, 'commercial offices');
+    expect(weak.qualified).toBe(false);
+    expect(weak.priority).toBe('Low');
+  });
+
+  it('creates normalized email and business-location duplicate keys', async () => {
+    const { businessDuplicateKeys } = await import('@/lib/leadQualification');
+    expect(businessDuplicateKeys({
+      business_name: 'Example  Properties',
+      email: 'OFFICE@example.com',
+      address: '100 Main St',
+      city: 'Sioux Falls',
+      state: 'SD',
+    })).toEqual([
+      'email:office@example.com',
+      'business:example properties|100 main st|sioux falls|sd',
+    ]);
+  });
+});
