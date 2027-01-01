@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { PIPELINE_STAGES, isClosedPipelineStatus, normalizePipelineStatus } from '@/lib/salesPipeline';
+import { normalizeSenderIdentity, senderMessageOptions, senderSignature, validateSenderIdentityPatch } from '@/lib/server/senderIdentity';
+import { AGENT_ACTIONS, agentActionNames } from '@/lib/server/agentActions';
+
+describe('customer acquisition pipeline normalization', () => {
+  it('defines exactly the required ten owner-facing stages', () => {
+    expect(PIPELINE_STAGES.map((stage) => stage.id)).toEqual([
+      'new', 'qualified', 'contacted', 'responded', 'interested',
+      'walkthrough_scheduled', 'proposal_sent', 'negotiation', 'won', 'lost',
+    ]);
+  });
+
+  it('normalizes legacy statuses without changing unknown data into wins or losses', () => {
+    expect(normalizePipelineStatus('meeting_booked')).toBe('walkthrough_scheduled');
+    expect(normalizePipelineStatus('walkthrough')).toBe('walkthrough_scheduled');
+    expect(normalizePipelineStatus('client')).toBe('won');
+    expect(normalizePipelineStatus('No email found')).toBe('new');
+    expect(normalizePipelineStatus('unexpected')).toBe('new');
+  });
+
+  it('identifies only won and lost as closed outcomes', () => {
+    expect(isClosedPipelineStatus('won')).toBe(true);
+    expect(isClosedPipelineStatus('lost')).toBe(true);
+    expect(isClosedPipelineStatus('proposal_sent')).toBe(false);
+  });
+});
+
+describe('workspace sender identity', () => {
+  it('normalizes the Minor Cleaning Service identity and generated signature', () => {
+    const identity = normalizeSenderIdentity({});
+    expect(identity.display_name).toBe('James Minor');
+    expect(identity.company_name).toBe('Minor Cleaning Service LLC');
+    expect(identity.business_phone).toBe('(605) 940-8363');
+    const signature = senderSignature(identity);
+    expect(signature).toContain('James Minor');
+    expect(signature).toContain('Owner | Minor Cleaning Service LLC');
+    expect(signature).toContain('(605) 940-8363');
+  });
+
+  it('validates sender settings without accepting invalid email identity', () => {
+    expect(() => validateSenderIdentityPatch({ business_email: 'not-an-email' })).toThrow(/invalid/i);
+    expect(() => validateSenderIdentityPatch({ opt_out_text: 'stop' })).toThrow(/opt-out/i);
+    expect(validateSenderIdentityPatch({ display_name: ' James Minor ', website: ' minorcleaningservices.com ' })).toEqual({
+      display_name: 'James Minor',
+      website: 'minorcleaningservices.com',
+    });
+  });
+
+  it('passes signature, postal address and opt-out language to message generation options', () => {
+    const options = senderMessageOptions({ mailing_address: '3600 S Broek Dr, Unit 2, Sioux Falls, SD 57106' });
+    expect(options.senderBusinessLegal).toBe('Minor Cleaning Service LLC');
+    expect(options.signature).toContain('James Minor');
+    expect(options.postalAddress).toContain('Sioux Falls');
+    expect(options.optOutText).toContain('reply "no thanks"');
+  });
+});
+
+describe('agent action surface', () => {
+  it('exposes the required workflow actions without unrestricted database access', () => {
+    const names = agentActionNames();
+    for (const required of [
+      'find_leads', 'list_leads', 'save_leads', 'update_lead_status', 'prepare_outreach',
+      'approve_message', 'send_message', 'check_responses', 'schedule_followups',
+      'pause_campaign', 'resume_campaign', 'get_sales_report',
+    ]) expect(names).toContain(required);
+    expect(names).not.toContain('sql');
+    expect(names).not.toContain('query_database');
+  });
+
+  it('documents that external sending is separately admin-confirmed', () => {
+    const send = AGENT_ACTIONS.find((action) => action.name === 'send_message');
+    expect(send.permission).toBe('admin');
+    expect(send.description).toContain('confirmExternalCommunication=true');
+  });
+});
