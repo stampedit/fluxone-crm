@@ -35,6 +35,23 @@ export function pipelineStage(status) {
   return PIPELINE_STAGES.find((stage) => stage.id === id) || PIPELINE_STAGES[0];
 }
 
+const STAGE_RANK = {
+  new: 0,
+  qualified: 1,
+  contacted: 2,
+  responded: 3,
+  interested: 4,
+  walkthrough_scheduled: 5,
+  proposal_sent: 6,
+  negotiation: 7,
+  won: 8,
+  lost: 8,
+};
+
+export function pipelineStageRank(status) {
+  return STAGE_RANK[normalizePipelineStatus(status)] ?? 0;
+}
+
 export function isClosedPipelineStatus(status) {
   return ['won', 'lost'].includes(normalizePipelineStatus(status));
 }

@@ -2433,7 +2433,7 @@ body[data-device="mobile"] .card-body h3 {
   color: white;
   display: grid;
   gap: 1px;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-bottom: 20px;
   overflow: hidden;
 }
@@ -2609,4 +2609,28 @@ body[data-device="mobile"] .card-body h3 {
   .inbox-detail-actions { justify-content: stretch; }
   .inbox-detail-actions .select, .inbox-detail-actions .btn, .inbox-composer-footer .btn { width: 100%; }
   .thread-item.inbound, .thread-item.outbound { margin-left: 0; margin-right: 0; }
+}
+
+.analytics-period-panel { margin-bottom: 18px; }
+.analytics-period-grid { display: grid; gap: 10px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.analytics-period-grid > div { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: 12px; padding: 12px; }
+.analytics-period-grid span { color: var(--text-muted); display: block; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.analytics-period-grid strong { color: var(--text-primary); display: block; font-size: 18px; font-weight: 820; margin-top: 5px; }
+.analytics-breakdown-grid { display: grid; gap: 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 18px; }
+.analytics-breakdown-row { align-items: center; border-bottom: 1px solid var(--border-light); display: flex; gap: 14px; justify-content: space-between; padding: 11px 0; }
+.analytics-breakdown-row:last-child { border-bottom: 0; }
+.analytics-breakdown-row > div:first-child { min-width: 0; }
+.analytics-breakdown-row > div:last-child { flex: 0 0 auto; text-align: right; }
+.analytics-breakdown-row strong { color: var(--text-primary); display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analytics-breakdown-row span { color: var(--text-secondary); display: block; font-size: 11px; margin-top: 3px; }
+
+@media (max-width: 1100px) {
+  .analytics-period-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .analytics-breakdown-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .analytics-period-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .analytics-breakdown-row { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .analytics-breakdown-row > div:last-child { text-align: left; }
 }

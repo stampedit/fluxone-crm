@@ -13,6 +13,7 @@ const currency = (value) => new Intl.NumberFormat('en-US', {
 }).format(Number(value) || 0);
 const percent = (value) => `${Math.round((Number(value) || 0) * 100)}%`;
 const dateTime = (value) => value ? new Date(value).toLocaleString() : 'Never';
+const humanize = (value) => String(value || 'custom').replace(/^(mcs-|fluxone-)/, '').replaceAll('-', ' ').replaceAll('_', ' ');
 
 function MetricCard({ label, value, detail, onClick, tone = 'default' }) {
   return (
@@ -23,6 +24,35 @@ function MetricCard({ label, value, detail, onClick, tone = 'default' }) {
     </button>
   );
 }
+
+
+function AnalyticsBreakdown({ title, subtitle, rows, nameFor, emptyText }) {
+  return (
+    <section className="card dashboard-panel analytics-breakdown-panel">
+      <div className="card-header">
+        <div>
+          <h2>{title}</h2>
+          <p>{subtitle}</p>
+        </div>
+      </div>
+      <div className="card-body">
+        {!rows.length ? <p className="dashboard-muted">{emptyText}</p> : rows.slice(0, 5).map((row) => (
+          <div className="analytics-breakdown-row" key={nameFor(row)}>
+            <div>
+              <strong>{nameFor(row)}</strong>
+              <span>{row.sent} sent · {row.replies} replies · {row.positiveConversations} positive</span>
+            </div>
+            <div>
+              <strong>{percent(row.responseRate)}</strong>
+              <span>{currency(row.wonMrr)}/mo won</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
@@ -60,6 +90,12 @@ export default function Dashboard() {
   const followUps = data?.upcomingFollowUps || [];
   const replies = data?.recentReplies || [];
   const activity = data?.recentActivity || [];
+  const analytics = data?.analytics || {};
+  const period = analytics.period || {};
+  const industryPerformance = analytics.byIndustry || [];
+  const campaignPerformance = analytics.byCampaign || [];
+  const templatePerformance = analytics.byTemplate || [];
+  const sequencePerformance = analytics.byFollowUpSequence || [];
 
   return (
     <AuthGuard>
@@ -93,7 +129,7 @@ export default function Dashboard() {
                   <MetricCard label="New leads" value={metrics.newLeads ?? 0} detail={`${metrics.newLeads30Days ?? 0} added in 30 days`} onClick={() => router.push('/pipeline')} />
                   <MetricCard label="Qualified" value={metrics.qualifiedLeads ?? 0} detail="Ready for outreach" onClick={() => router.push('/pipeline')} />
                   <MetricCard label="Emails sent" value={metrics.emailsSent ?? 0} detail={`${metrics.emailsSent30Days ?? 0} in 30 days`} onClick={() => router.push('/messages')} />
-                  <MetricCard label="Responses" value={metrics.responsesReceived ?? 0} detail={`${percent(metrics.responseRate)} response rate`} onClick={() => router.push('/autopilot?tab=replies')} />
+                  <MetricCard label="Responses" value={metrics.responsesReceived ?? 0} detail={`${percent(metrics.responseRate)} response rate`} onClick={() => router.push('/inbox')} />
                   <MetricCard label="Interested" value={metrics.interestedProspects ?? 0} detail="Requires owner confirmation" onClick={() => router.push('/pipeline')} tone="success" />
                   <MetricCard label="Follow-ups due" value={metrics.followUpsDue ?? 0} detail="Lead and sequence reminders" onClick={() => router.push('/pipeline')} tone={metrics.followUpsDue ? 'warning' : 'default'} />
                   <MetricCard label="Walkthroughs" value={metrics.walkthroughsScheduled ?? 0} detail="Meetings scheduled" onClick={() => router.push('/schedule')} />
@@ -110,11 +146,11 @@ export default function Dashboard() {
                     <strong>{metrics.contractsLost ?? 0}</strong>
                   </div>
                   <div>
-                    <span>Monthly recurring revenue</span>
+                    <span>Won monthly recurring revenue</span>
                     <strong>{currency(metrics.monthlyRecurringRevenue)}</strong>
                   </div>
                   <div>
-                    <span>Annual contract value</span>
+                    <span>Won annual contract value</span>
                     <strong>{currency(metrics.annualContractValue)}</strong>
                   </div>
                   <div>
@@ -125,6 +161,45 @@ export default function Dashboard() {
                     <span>Conversion rate</span>
                     <strong>{percent(metrics.conversionRate)}</strong>
                   </div>
+                  <div>
+                    <span>Close rate</span>
+                    <strong>{percent(metrics.closeRate)}</strong>
+                  </div>
+                  <div>
+                    <span>Client billing MRR</span>
+                    <strong>{currency(metrics.clientBillingMrr)}</strong>
+                  </div>
+                </div>
+
+                <section className="card analytics-period-panel">
+                  <div className="card-header">
+                    <div>
+                      <h2>Last {period.days || 30} days</h2>
+                      <p>Timestamp-based outcomes. Estimated pipeline remains separate from won revenue.</p>
+                    </div>
+                    <span className="badge badge-blue">{percent(period.responseRate)} response</span>
+                  </div>
+                  <div className="card-body analytics-period-grid">
+                    <div><span>Leads discovered</span><strong>{period.leadsDiscovered ?? 0}</strong></div>
+                    <div><span>Qualified</span><strong>{period.leadsQualified ?? 0}</strong></div>
+                    <div><span>Contacts attempted</span><strong>{period.contactsAttempted ?? 0}</strong></div>
+                    <div><span>Emails sent</span><strong>{period.emailsSent ?? 0}</strong></div>
+                    <div><span>Delivery failures</span><strong>{period.deliveryFailures ?? 0}</strong></div>
+                    <div><span>Replies</span><strong>{period.replies ?? 0}</strong></div>
+                    <div><span>Positive responses</span><strong>{period.positiveResponses ?? 0}</strong></div>
+                    <div><span>Walkthroughs</span><strong>{period.walkthroughsBooked ?? 0}</strong></div>
+                    <div><span>Proposals</span><strong>{period.proposalsSubmitted ?? 0}</strong></div>
+                    <div><span>Won / lost</span><strong>{period.contractsWon ?? 0} / {period.contractsLost ?? 0}</strong></div>
+                    <div><span>New won MRR</span><strong>{currency(period.wonMrr)}</strong></div>
+                    <div><span>New won annual value</span><strong>{currency(period.wonAnnualContractValue)}</strong></div>
+                  </div>
+                </section>
+
+                <div className="analytics-breakdown-grid">
+                  <AnalyticsBreakdown title="Industry performance" subtitle="Which prospect types convert best." rows={industryPerformance} nameFor={(row) => row.industry} emptyText="No industry outreach performance yet." />
+                  <AnalyticsBreakdown title="Campaign performance" subtitle="Replies and revenue attributed to the first outreach campaign." rows={campaignPerformance} nameFor={(row) => row.name} emptyText="No campaign outreach performance yet." />
+                  <AnalyticsBreakdown title="Template performance" subtitle="Durable sends matched to prospect replies." rows={templatePerformance} nameFor={(row) => humanize(row.templateId)} emptyText="No template performance yet." />
+                  <AnalyticsBreakdown title="Follow-up sequence" subtitle="Whether initial outreach or follow-up steps generate replies." rows={sequencePerformance} nameFor={(row) => row.label} emptyText="No sequence performance yet." />
                 </div>
 
                 <div className="dashboard-main-grid">
@@ -171,7 +246,7 @@ export default function Dashboard() {
                       )}
                       <div className="dashboard-inline-actions">
                         <button type="button" className="btn btn-secondary" onClick={() => router.push('/integrations')}>Manage email</button>
-                        <button type="button" className="btn btn-outline" onClick={() => router.push('/autopilot?tab=replies')}>Review replies</button>
+                        <button type="button" className="btn btn-outline" onClick={() => router.push('/inbox')}>Review replies</button>
                       </div>
                     </div>
                   </section>
@@ -204,7 +279,7 @@ export default function Dashboard() {
                     </div>
                     <div className="card-body">
                       {replies.length === 0 ? <p className="dashboard-muted">No replies have been synchronized yet.</p> : replies.map((reply) => (
-                        <button type="button" key={reply.id} className="dashboard-list-item" onClick={() => router.push('/autopilot?tab=replies')}>
+                        <button type="button" key={reply.id} className="dashboard-list-item" onClick={() => router.push('/inbox')}>
                           <strong>{reply.sender_email}</strong>
                           <span>{reply.classification.replace(/_/g, ' ')} · {new Date(reply.received_at).toLocaleDateString()}</span>
                         </button>

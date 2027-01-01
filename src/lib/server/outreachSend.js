@@ -17,6 +17,7 @@ import {
   markGmailConnectionRevoked,
 } from '@/lib/server/gmail';
 import { chooseSendingProvider } from '@/lib/server/mailboxProviders';
+import { normalizePipelineStatus, pipelineStageRank } from '@/lib/salesPipeline';
 
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -287,6 +288,25 @@ const notSendableError = (record) => {
   return new OutreachSendError(409, 'message_not_sendable', 'The approved message is not currently eligible to send. Check campaign state, suppression, daily limit, and approval integrity.');
 };
 
+const advanceLeadAfterAcceptedSend = async ({ accountId, leadId }) => {
+  if (!leadId) return;
+  const client = service();
+  const { data: lead, error: leadError } = await client
+    .from('leads')
+    .select('id,status')
+    .eq('account_id', accountId)
+    .eq('id', leadId)
+    .maybeSingle();
+  if (leadError || !lead) return;
+  const currentStatus = normalizePipelineStatus(lead.status);
+  if (['won', 'lost'].includes(currentStatus) || pipelineStageRank(currentStatus) >= pipelineStageRank('contacted')) return;
+  await client
+    .from('leads')
+    .update({ status: 'contacted', updated_at: now() })
+    .eq('account_id', accountId)
+    .eq('id', leadId);
+};
+
 export async function sendApprovedMessage({ accountId, userId, messageRecordId }) {
   if (!UUID_PATTERN.test(String(messageRecordId || ''))) {
     throw new OutreachSendError(400, 'invalid_message_record', 'The durable message record is invalid.');
@@ -417,6 +437,7 @@ export async function sendApprovedMessage({ accountId, userId, messageRecordId }
     });
   }
 
+  await advanceLeadAfterAcceptedSend({ accountId, leadId: messageRecord.lead_id || claim.record.lead_id }).catch(() => null);
   return { success: true, ...outcome, messageRecord };
 }
 

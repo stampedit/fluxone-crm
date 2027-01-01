@@ -4,6 +4,8 @@ import { getServiceSupabase } from '@/lib/server/microsoftGraph';
 import { getSelectedMailboxConnection } from '@/lib/server/mailboxProviders';
 import { getWorkspaceSenderIdentity, senderMessageOptions } from '@/lib/server/senderIdentity';
 import { prepareDueFollowUps } from '@/lib/server/followUps';
+import { buildSalesAnalytics } from '@/lib/salesAnalytics';
+import { fetchAllRows } from '@/lib/server/queryHelpers';
 import { sendApprovedMessage } from '@/lib/server/outreachSend';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -300,45 +302,43 @@ async function setCampaignPaused({ auth, input, paused }) {
 
 async function getSalesReport({ auth, input }) {
   const days = Math.min(Math.max(Number(input.days) || 30, 1), 365);
-  const sinceMs = Date.now() - days * 24 * 60 * 60 * 1000;
-  const [leadsResult, messagesResult, repliesResult, clientsResult] = await Promise.all([
-    auth.supabase.from('leads').select('id,status,created_at,estimated_value,monthly_recurring_revenue,proposal_value,industry').eq('account_id', auth.membership.account_id),
-    auth.supabase.from('lead_messages').select('id,status,provider_accepted_at,created_at,recipient_email,template_id,follow_up_number').eq('account_id', auth.membership.account_id),
-    auth.supabase.from('outreach_replies').select('id,classification,received_at').eq('account_id', auth.membership.account_id),
-    auth.supabase.from('clients').select('id,pricing,created_at').eq('account_id', auth.membership.account_id),
+  const [leadsResult, messagesResult, repliesResult, clientsResult, campaignsResult] = await Promise.all([
+    fetchAllRows(() => auth.supabase.from('leads').select('id,status,created_at,updated_at,estimated_value,monthly_recurring_revenue,proposal_value,industry,category,qualified_at,contacted_at,responded_at,interested_confirmed_at,walkthrough_at,proposal_sent_at,negotiation_started_at,won_at,lost_at').eq('account_id', auth.membership.account_id).order('created_at', { ascending: false })),
+    fetchAllRows(() => auth.supabase.from('lead_messages').select('id,lead_id,campaign_id,status,direction,provider_accepted_at,provider_attempted_at,created_at,updated_at,recipient_email,template_id,follow_up_number,parent_message_id').eq('account_id', auth.membership.account_id).order('created_at', { ascending: false })),
+    fetchAllRows(() => auth.supabase.from('outreach_replies').select('id,lead_id,campaign_id,original_message_id,classification,received_at,sender_email').eq('account_id', auth.membership.account_id).order('received_at', { ascending: false })),
+    fetchAllRows(() => auth.supabase.from('clients').select('id,pricing,created_at').eq('account_id', auth.membership.account_id).order('created_at', { ascending: false })),
+    fetchAllRows(() => auth.supabase.from('lead_campaigns').select('id,name,status,created_at').eq('account_id', auth.membership.account_id).order('created_at', { ascending: false })),
   ]);
-  for (const result of [leadsResult, messagesResult, repliesResult, clientsResult]) {
+  for (const result of [leadsResult, messagesResult, repliesResult, clientsResult, campaignsResult]) {
     if (result.error) throw new AgentActionError(503, 'report_failed', 'Could not calculate the sales report.');
   }
-  const leads = asArray(leadsResult.data);
-  const messages = asArray(messagesResult.data);
-  const replies = asArray(repliesResult.data);
-  const clients = asArray(clientsResult.data);
-  const sent = messages.filter((message) => ['sent', 'provider_accepted'].includes(message.status));
-  const sentInPeriod = sent.filter((message) => new Date(message.provider_accepted_at || message.created_at).getTime() >= sinceMs);
-  const repliesInPeriod = replies.filter((reply) => new Date(reply.received_at).getTime() >= sinceMs);
-  const won = leads.filter((lead) => normalizePipelineStatus(lead.status) === 'won');
-  const lost = leads.filter((lead) => normalizePipelineStatus(lead.status) === 'lost');
-  const mrr = clients.reduce((sum, client) => sum + (Number(client.pricing) || 0), 0);
-  const byTemplate = {};
-  for (const message of sent) {
-    const key = message.template_id || 'custom';
-    byTemplate[key] = byTemplate[key] || { sent: 0, followUps: 0 };
-    byTemplate[key].sent += 1;
-    if (message.follow_up_number) byTemplate[key].followUps += 1;
-  }
-  const byStatus = {};
-  for (const lead of leads) {
-    const status = normalizePipelineStatus(lead.status);
-    byStatus[status] = (byStatus[status] || 0) + 1;
-  }
+  const analytics = buildSalesAnalytics({
+    leads: asArray(leadsResult.data),
+    messages: asArray(messagesResult.data),
+    replies: asArray(repliesResult.data),
+    clients: asArray(clientsResult.data),
+    campaigns: asArray(campaignsResult.data),
+    periodDays: days,
+  });
   return {
     periodDays: days,
-    leads: { total: leads.length, discoveredInPeriod: leads.filter((lead) => new Date(lead.created_at).getTime() >= sinceMs).length, byStatus },
-    outreach: { sentTotal: sent.length, sentInPeriod: sentInPeriod.length, failed: messages.filter((message) => message.status === 'failed').length, byTemplate },
-    responses: { total: replies.length, inPeriod: repliesInPeriod.length, positive: replies.filter((reply) => ['interested', 'requested_information', 'requested_walkthrough'].includes(reply.classification)).length, responseRate: sent.length ? replies.length / sent.length : 0 },
-    pipeline: { won: won.length, lost: lost.length, conversionRate: leads.length ? won.length / leads.length : 0, estimatedOpenValue: leads.filter((lead) => !['won', 'lost'].includes(normalizePipelineStatus(lead.status))).reduce((sum, lead) => sum + (Number(lead.estimated_value) || Number(lead.proposal_value) || 0), 0) },
-    revenue: { monthlyRecurringRevenue: mrr, annualContractValue: mrr * 12, clients: clients.length },
+    generatedAt: analytics.generatedAt,
+    totals: analytics.metrics,
+    period: analytics.period,
+    performance: {
+      byIndustry: analytics.byIndustry,
+      byCampaign: analytics.byCampaign,
+      byTemplate: analytics.byTemplate,
+      byFollowUpSequence: analytics.byFollowUpSequence,
+    },
+    revenue: {
+      wonMonthlyRecurringRevenue: analytics.metrics.monthlyRecurringRevenue,
+      wonAnnualContractValue: analytics.metrics.annualContractValue,
+      clientBillingMrr: analytics.metrics.clientBillingMrr,
+      estimatedPipelineValue: analytics.metrics.estimatedPipelineValue,
+      pipelineMrr: analytics.metrics.pipelineMrr,
+      actualRevenueNote: 'Won revenue uses explicit monthly recurring revenue on leads marked contract won. Client billing MRR is reported separately and is not double-counted.',
+    },
   };
 }
 

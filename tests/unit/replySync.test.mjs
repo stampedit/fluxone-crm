@@ -64,7 +64,11 @@ const fakeSupabase = () => {
       limit: vi.fn(() => chain),
       single: vi.fn(async () => ({ data: table === 'outreach_replies' ? reply : original, error: null })),
       maybeSingle: vi.fn(async () => ({
-        data: table === 'lead_messages' && filters.includes('conversation-1') ? original : null,
+        data: table === 'lead_messages' && filters.includes('conversation-1')
+          ? original
+          : table === 'leads'
+            ? { id: 'lead-1', status: 'responded' }
+            : null,
         error: null,
       })),
       then: (resolve) => resolve({ data: [], error: null }),

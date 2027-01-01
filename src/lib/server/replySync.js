@@ -1,6 +1,7 @@
 import { getServiceSupabase, getValidMicrosoftConnection, graphFetch } from '@/lib/server/microsoftGraph';
 import { getValidGmailConnection, gmailFetch, GMAIL_READONLY_SCOPE } from '@/lib/server/gmail';
 import { getSelectedMailboxConnection } from '@/lib/server/mailboxProviders';
+import { normalizePipelineStatus, pipelineStageRank } from '@/lib/salesPipeline';
 
 const now = () => new Date().toISOString();
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -112,15 +113,36 @@ const suppressSender = async (service, reply, classification) => {
   if (error) throw error;
 };
 
+
+
 const updateLeadDisposition = async (service, reply, classification) => {
-  const updates = {};
-  if (classification === 'interested' || classification === 'requested_information' || classification === 'requested_walkthrough') updates.status = 'interested';
-  if (classification === 'not_interested' || classification === 'opt_out') updates.status = 'lost';
-  if (classification === 'wrong_contact') updates.status = 'contacted';
-  if (!Object.keys(updates).length || !reply.lead_id) return;
+  if (!reply.lead_id) return;
+  let desiredStatus = null;
+  if (classification === 'interested' || classification === 'requested_information' || classification === 'requested_walkthrough') desiredStatus = 'interested';
+  else if (classification === 'not_interested' || classification === 'opt_out') desiredStatus = 'lost';
+  else if (classification === 'wrong_contact') desiredStatus = 'contacted';
+  else if (classification !== 'delivery_failure') desiredStatus = 'responded';
+  if (!desiredStatus) return;
+
+  const { data: lead, error: leadError } = await service
+    .from('leads')
+    .select('id,status')
+    .eq('account_id', reply.account_id)
+    .eq('id', reply.lead_id)
+    .maybeSingle();
+  if (leadError) throw leadError;
+  if (!lead) return;
+  const currentStatus = normalizePipelineStatus(lead.status);
+  const currentRank = pipelineStageRank(currentStatus);
+  const desiredRank = pipelineStageRank(desiredStatus);
+  if (currentStatus === 'won') return;
+  if (currentStatus === 'lost' && desiredStatus !== 'lost') return;
+  if (desiredStatus !== 'lost' && currentRank > desiredRank) return;
+  if (currentStatus === desiredStatus) return;
+
   const { error } = await service
     .from('leads')
-    .update({ ...updates, updated_at: now() })
+    .update({ status: desiredStatus, updated_at: now() })
     .eq('account_id', reply.account_id)
     .eq('id', reply.lead_id);
   if (error) throw error;

@@ -44,6 +44,7 @@ const pdfAttachment = {
 const baseRecord = {
   id: messageRecordId,
   account_id: 'account-1',
+  lead_id: 'lead-1',
   recipient_email: 'owner-controlled@example.com',
   sender_email: 'owner@gmail.com',
   subject: 'Controlled Gmail verification',
@@ -58,7 +59,7 @@ const baseRecord = {
   sent_at: null,
 };
 
-const fakeService = ({ record = baseRecord, attachments = [pdfAttachment], rpcData = null } = {}) => {
+const fakeService = ({ record = baseRecord, attachments = [pdfAttachment], rpcData = null, leadStatus = 'qualified' } = {}) => {
   const updates = [];
   const service = {
     rpc: vi.fn(async () => ({ data: rpcData || record, error: null })),
@@ -79,7 +80,7 @@ const fakeService = ({ record = baseRecord, attachments = [pdfAttachment], rpcDa
         })) : [], error: null })),
         maybeSingle: vi.fn(async () => {
           if (operation === 'update') return { data: { ...record, ...updates[updates.length - 1].value }, error: null };
-          return { data: table === 'lead_messages' ? record : null, error: null };
+          return { data: table === 'lead_messages' ? record : table === 'leads' ? { id: record.lead_id, status: leadStatus } : null, error: null };
         }),
       };
       return chain;
@@ -129,6 +130,19 @@ describe('Gmail durable sending lifecycle', () => {
     expect(mime).toContain('Subject: Controlled Gmail verification');
     expect(mime).toContain('Content-Type: application/pdf; name="controlled.pdf"');
     expect(mime).toContain(Buffer.from(pdfContent, 'base64').toString('base64'));
+  });
+
+  it('advances the lead to contacted after provider acceptance', async () => {
+    const { updates } = fakeService();
+    await sendApprovedMessage({ accountId: 'account-1', userId: 'user-1', messageRecordId });
+    expect(updates.some((write) => write.table === 'leads' && write.value.status === 'contacted')).toBe(true);
+  });
+
+
+  it('does not regress a won or lost lead after a send is accepted', async () => {
+    const { updates } = fakeService({ leadStatus: 'won' });
+    await sendApprovedMessage({ accountId: 'account-1', userId: 'user-1', messageRecordId });
+    expect(updates.some((write) => write.table === 'leads')).toBe(false);
   });
 
   it('blocks approved future follow-ups until their scheduled time', async () => {
