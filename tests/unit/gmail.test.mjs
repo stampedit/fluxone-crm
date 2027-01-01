@@ -59,6 +59,11 @@ describe('Gmail OAuth security helpers', () => {
     expect(() => assertRequiredGmailScopes(`${sendOnly} ${GMAIL_READONLY_SCOPE}`, { requireReplySync: true })).not.toThrow();
   });
 
+  it('accepts Google normalized userinfo scope URLs after consent', () => {
+    const normalized = `openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile ${GMAIL_SEND_SCOPE} ${GMAIL_READONLY_SCOPE}`;
+    expect(() => assertRequiredGmailScopes(normalized, { requireReplySync: true })).not.toThrow();
+  });
+
   it('uses OAuth refresh-token grant renewal without exposing the secret in a URL', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ access_token: 'new-access', expires_in: 3600 }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);

@@ -136,10 +136,16 @@ export async function getGoogleProfile(accessToken) {
   return data;
 }
 
+const GOOGLE_SCOPE_ALIASES = {
+  email: ['https://www.googleapis.com/auth/userinfo.email'],
+  profile: ['https://www.googleapis.com/auth/userinfo.profile'],
+};
+
 export function assertRequiredGmailScopes(grantedScopes, { requireReplySync = process.env.GMAIL_ENABLE_REPLY_SYNC === 'true' } = {}) {
   const granted = new Set(String(grantedScopes || '').split(/\s+/).filter(Boolean));
   const required = [...GMAIL_IDENTITY_SCOPES, GMAIL_SEND_SCOPE, ...(requireReplySync ? [GMAIL_READONLY_SCOPE] : [])];
-  const missing = required.filter((scope) => !granted.has(scope));
+  const hasScope = (scope) => granted.has(scope) || (GOOGLE_SCOPE_ALIASES[scope] || []).some((alias) => granted.has(alias));
+  const missing = required.filter((scope) => !hasScope(scope));
   if (missing.length) {
     throw new GmailError(`Google consent did not include the required Gmail permission${missing.length === 1 ? '' : 's'}.`, 'missing_granted_scopes', { missing });
   }
