@@ -41,6 +41,18 @@ beforeAll(async () => {
   ]).select();
   if (inserted.error) throw inserted.error;
   [leadA, leadB] = inserted.data;
+  const mailbox = await admin().from('mailbox_connections').insert({
+    account_id: accountA.id,
+    provider: 'gmail',
+    email: 'owner@example.test',
+    display_name: 'Autopilot Owner',
+    tenant_id: 'google',
+    access_token_encrypted: 'integration-test-access-token',
+    refresh_token_encrypted: 'integration-test-refresh-token',
+    status: 'connected',
+    is_primary: true,
+  });
+  if (mailbox.error) throw mailbox.error;
 });
 
 describe('Autopilot campaign and durable queue', () => {
