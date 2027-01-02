@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireMember } from '@/lib/server/auth';
+import { isValidGooglePageToken } from '@/utils/googlePlaces';
 
 export async function GET(request) {
   const auth = await requireMember(request, { roles: ['admin', 'operator'] });
@@ -16,7 +17,7 @@ export async function GET(request) {
         { status: 400 }
       );
     }
-    if (pageToken && (pageToken.length > 500 || /[\r\n]/.test(pageToken))) {
+    if (pageToken && !isValidGooglePageToken(pageToken)) {
       return NextResponse.json({ error: 'Invalid page token' }, { status: 400 });
     }
 

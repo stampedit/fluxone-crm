@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isValidGooglePageToken } from '@/utils/googlePlaces';
 
 const authFetchMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/apiClient', () => ({ authFetch: authFetchMock }));
@@ -10,6 +11,13 @@ const jsonResponse = (status, payload) => ({
 });
 
 describe('Google Places pagination resilience', () => {
+  it('accepts realistic long Google page tokens without allowing control characters', () => {
+    expect(isValidGooglePageToken('x'.repeat(848))).toBe(true);
+    expect(isValidGooglePageToken('x'.repeat(2048))).toBe(true);
+    expect(isValidGooglePageToken('x'.repeat(2049))).toBe(false);
+    expect(isValidGooglePageToken(`token${String.fromCharCode(10)}injected`)).toBe(false);
+  });
+
   afterEach(() => {
     authFetchMock.mockReset();
     vi.useRealTimers();
