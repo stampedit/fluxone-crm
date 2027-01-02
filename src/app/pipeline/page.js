@@ -1,20 +1,12 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getLeads, updateLead, deleteLead, convertLeadToClient } from '@/services/supabaseService';
+import { getLeads, updateLead, deleteLead, convertLeadToClient, getLeadGroups, addLeadGroup, deleteLeadGroup, getLeadTimeline } from '@/services/supabaseService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 import { useRouter } from 'next/navigation';
 
-const PIPELINE_STAGES = [
-  { id: 'new', label: 'New', color: '#6b7280', bgColor: '#f3f4f6' },
-  { id: 'contacted', label: 'Contacted', color: '#3b82f6', bgColor: '#eff6ff' },
-  { id: 'meeting_booked', label: 'Meeting Booked', color: '#8b5cf6', bgColor: '#f5f3ff' },
-  { id: 'walkthrough', label: 'Walkthrough', color: '#f59e0b', bgColor: '#fffbeb' },
-  { id: 'interested', label: 'Interested', color: '#06b6d4', bgColor: '#ecfeff' },
-  { id: 'won', label: 'Won', color: '#22c55e', bgColor: '#f0fdf4' },
-  { id: 'lost', label: 'Lost', color: '#ef4444', bgColor: '#fef2f2' },
-];
+import { PIPELINE_STAGES, normalizePipelineStatus } from '@/lib/salesPipeline';
 
 export default function PipelinePage() {
   const [leads, setLeads] = useState([]);
@@ -23,6 +15,10 @@ export default function PipelinePage() {
   const [selectedLead, setSelectedLead] = useState(null);
   const [showDetails, setShowDetails] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [viewMode, setViewMode] = useState('kanban');
+  const [selectedLeadIds, setSelectedLeadIds] = useState([]);
+  const [bulkStatus, setBulkStatus] = useState('qualified');
+  const [bulkUpdating, setBulkUpdating] = useState(false);
   const [dragOverStage, setDragOverStage] = useState(null);
   const [groups, setGroups] = useState([]);
   const [selectedGroup, setSelectedGroup] = useState(null);
@@ -34,7 +30,9 @@ export default function PipelinePage() {
   const [leadTags, setLeadTags] = useState({});
   const [newTag, setNewTag] = useState('');
   const [followUpDate, setFollowUpDate] = useState('');
-  const [activities, setActivities] = useState({});
+  const [timeline, setTimeline] = useState([]);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [outcomeReason, setOutcomeReason] = useState('');
   const [showMeetingModal, setShowMeetingModal] = useState(false);
   const [meetingDate, setMeetingDate] = useState('');
   const [meetingTime, setMeetingTime] = useState('');
@@ -42,94 +40,97 @@ export default function PipelinePage() {
   const [meetingNotes, setMeetingNotes] = useState('');
   const router = useRouter();
 
-  useEffect(() => {
-    fetchLeads();
-    fetchGroups();
-    try {
-      const storedNotes = localStorage.getItem('lead_notes');
-      if (storedNotes) setLeadNotes(JSON.parse(storedNotes));
-      const storedTags = localStorage.getItem('lead_tags');
-      if (storedTags) setLeadTags(JSON.parse(storedTags));
-    } catch {}
-  }, []);
+  const patchLead = (leadId, patch) => {
+    setLeads(prev => prev.map(l => l.id === leadId ? { ...l, ...patch } : l));
+    setSelectedLead(prev => prev && prev.id === leadId ? { ...prev, ...patch } : prev);
+  };
 
-  const fetchGroups = () => {
+  // Saves to the database first; local state only changes once the save succeeds.
+  const saveLeadFields = async (leadId, patch) => {
     try {
-      const stored = localStorage.getItem('lead_groups');
-      const parsed = stored ? JSON.parse(stored) : [];
-      setGroups(Array.isArray(parsed) ? parsed : []);
+      const saved = await updateLead(leadId, patch);
+      patchLead(leadId, patch);
+      return saved;
+    } catch {
+      return null;
+    }
+  };
+
+  const openLeadDetails = async (lead) => {
+    setSelectedLead(lead);
+    setOutcomeReason(lead.status === 'won' ? (lead.won_reason || '') : lead.status === 'lost' ? (lead.lost_reason || '') : '');
+    setShowDetails(true);
+    setTimeline([]);
+    setTimelineLoading(true);
+    try {
+      setTimeline(await getLeadTimeline(lead.id));
+    } catch {
+      setTimeline([]);
+    } finally {
+      setTimelineLoading(false);
+    }
+  };
+
+  const updateCommercialField = (field, value) => {
+    if (!selectedLead) return;
+    const numericFields = ['estimated_value', 'monthly_recurring_revenue', 'proposal_value'];
+    saveLeadFields(selectedLead.id, { [field]: numericFields.includes(field) ? Number(value) || 0 : value });
+  };
+
+  const fetchGroups = async () => {
+    try {
+      setGroups(await getLeadGroups());
     } catch {
       setGroups([]);
     }
   };
 
-  const saveGroups = (updated) => {
-    localStorage.setItem('lead_groups', JSON.stringify(updated));
-    setGroups(updated);
-  };
-
-  const handleCreateGroup = () => {
+  const handleCreateGroup = async () => {
     if (!newGroupName.trim()) return;
-    const group = { id: Date.now().toString(), name: newGroupName.trim(), color: newGroupColor };
-    saveGroups([...groups, group]);
-    setNewGroupName('');
-    setShowGroupModal(false);
-  };
-
-  const handleDeleteGroup = (groupId) => {
-    saveGroups(groups.filter(g => g.id !== groupId));
-    if (selectedGroup === groupId) setSelectedGroup(null);
-  };
-
-  const handleAssignGroup = async (leadId, groupId) => {
     try {
-      // Store group assignment in localStorage since leads table doesn't have group_id column
-      const groupAssignments = JSON.parse(localStorage.getItem('lead_group_assignments') || '{}');
-      groupAssignments[leadId] = groupId;
-      localStorage.setItem('lead_group_assignments', JSON.stringify(groupAssignments));
-      
-      setLeads(leads.map(l => l.id === leadId ? { ...l, group_id: groupId } : l));
-      if (selectedLead && selectedLead.id === leadId) {
-        setSelectedLead({ ...selectedLead, group_id: groupId });
-      }
-    } catch (error) {
-      console.error('Error assigning group:', error);
+      const group = await addLeadGroup({ name: newGroupName.trim(), color: newGroupColor });
+      setGroups(prev => [...prev, group]);
+      setNewGroupName('');
+      setShowGroupModal(false);
+    } catch {
+      // DataErrorBanner shows the failure.
     }
   };
 
-  const handleAddNote = (leadId) => {
+  const handleDeleteGroup = async (groupId) => {
+    try {
+      await deleteLeadGroup(groupId);
+      setGroups(prev => prev.filter(g => g.id !== groupId));
+      setLeads(prev => prev.map(l => l.group_id === groupId ? { ...l, group_id: null } : l));
+      if (selectedGroup === groupId) setSelectedGroup(null);
+    } catch {
+      // DataErrorBanner shows the failure.
+    }
+  };
+
+  const handleAssignGroup = (leadId, groupId) => saveLeadFields(leadId, { group_id: groupId || null });
+
+  const handleAddNote = async (leadId) => {
     if (!newNote.trim()) return;
     const note = { id: Date.now().toString(), text: newNote.trim(), createdAt: new Date().toISOString() };
-    const updated = { ...leadNotes, [leadId]: [...(leadNotes[leadId] || []), note] };
-    setLeadNotes(updated);
-    localStorage.setItem('lead_notes', JSON.stringify(updated));
-    setNewNote('');
-  };
-
-  const handleAddTag = (leadId) => {
-    if (!newTag.trim()) return;
-    const tag = newTag.trim().toLowerCase().replace(/\s+/g, '-');
-    const updated = { ...leadTags, [leadId]: [...(leadTags[leadId] || []), tag] };
-    setLeadTags(updated);
-    localStorage.setItem('lead_tags', JSON.stringify(updated));
-    setNewTag('');
-  };
-
-  const handleSetFollowUp = async (leadId, date) => {
-    try {
-      // Store follow-up date in localStorage since leads table doesn't have follow_up_date column
-      const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      followUps[leadId] = date;
-      localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
-      
-      setLeads(leads.map(l => l.id === leadId ? { ...l, follow_up_date: date } : l));
-      if (selectedLead && selectedLead.id === leadId) {
-        setSelectedLead({ ...selectedLead, follow_up_date: date });
-      }
-    } catch (error) {
-      console.error('Error setting follow-up:', error);
+    const notes = [...(leadNotes[leadId] || []), note];
+    if (await saveLeadFields(leadId, { note_entries: notes })) {
+      setLeadNotes(prev => ({ ...prev, [leadId]: notes }));
+      setNewNote('');
     }
   };
+
+  const handleAddTag = async (leadId) => {
+    if (!newTag.trim()) return;
+    const tag = newTag.trim().toLowerCase().replace(/\s+/g, '-');
+    const tags = [...(leadTags[leadId] || []), tag];
+    if (await saveLeadFields(leadId, { tags })) {
+      setLeadTags(prev => ({ ...prev, [leadId]: tags }));
+      setNewTag('');
+    }
+  };
+
+  const handleSetFollowUp = (leadId, date) => saveLeadFields(leadId, { follow_up_date: date || null });
 
   const getFollowUpStatus = (date) => {
     if (!date) return null;
@@ -146,19 +147,12 @@ export default function PipelinePage() {
     try {
       const result = await getLeads();
       const leadsArray = result?.success !== undefined ? (result.data || []) : (Array.isArray(result) ? result : []);
-      // Merge in group assignments, follow-up dates, schedule notes, and status from localStorage
-      const groupAssignments = JSON.parse(localStorage.getItem('lead_group_assignments') || '{}');
-      const followUpDates = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-      const scheduleNotes = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-      const leadStatusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-      const leadsWithGroups = leadsArray.map(l => ({
-        ...l,
-        group_id: groupAssignments[l.id] || null,
-        status: leadStatusUpdates[l.id] || l.status || 'new',
-        follow_up_date: followUpDates[l.id] || l.follow_up_date || null,
-        schedule_notes: scheduleNotes[l.id] || l.schedule_notes || null
-      }));
-      setLeads(leadsWithGroups);
+      setLeads(leadsArray);
+      setLeadNotes(Object.fromEntries(leadsArray.map(l => [l.id, Array.isArray(l.note_entries) ? l.note_entries : []])));
+      setLeadTags(Object.fromEntries(leadsArray.map(l => [l.id, Array.isArray(l.tags) ? l.tags : []])));
+      const requestedLeadId = new URLSearchParams(window.location.search).get('lead');
+      const requestedLead = requestedLeadId ? leadsArray.find((lead) => String(lead.id) === requestedLeadId) : null;
+      if (requestedLead) openLeadDetails(requestedLead);
     } catch (error) {
       console.error('Error fetching leads:', error);
       setLeads([]);
@@ -166,6 +160,14 @@ export default function PipelinePage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      fetchLeads();
+      fetchGroups();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const handleDragStart = (e, lead) => {
     setDraggedLead(lead);
@@ -190,69 +192,40 @@ export default function PipelinePage() {
     const currentStatus = draggedLead.status?.toLowerCase() || 'new';
     if (currentStatus === stageId) return;
 
-    // Save to localStorage first
-    const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-    statusUpdates[draggedLead.id] = stageId;
-    localStorage.setItem('lead_status_updates', JSON.stringify(statusUpdates));
-    
-    setLeads(leads.map(l => l.id === draggedLead.id ? { ...l, status: stageId } : l));
+    const lead = draggedLead;
     setDraggedLead(null);
-
-    // Try Supabase (non-blocking)
-    try {
-      await updateLead(draggedLead.id, { status: stageId });
-    } catch (error) {
-      console.error('Error updating lead status:', error);
-    }
+    await handleStatusChange(lead.id, stageId);
   };
 
+  // Optimistic move; reverted if the database rejects it.
   const handleStatusChange = async (leadId, newStatus) => {
-    // Save to localStorage first
-    const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-    statusUpdates[leadId] = newStatus;
-    localStorage.setItem('lead_status_updates', JSON.stringify(statusUpdates));
-    
-    setLeads(leads.map(l => l.id === leadId ? { ...l, status: newStatus } : l));
-
-    // Try Supabase (non-blocking)
+    const previous = leads.find(l => l.id === leadId)?.status;
+    patchLead(leadId, { status: newStatus });
     try {
       await updateLead(leadId, { status: newStatus });
-    } catch (error) {
-      console.error('Error updating status:', error);
+    } catch {
+      patchLead(leadId, { status: previous });
     }
   };
 
   const isMobile = () => typeof window !== 'undefined' && window.innerWidth < 768;
+  const dateTimeLocalValue = (value) => {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const offset = date.getTimezoneOffset() * 60000;
+    return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+  };
 
   const handleDeleteLead = async (leadId) => {
     if (!isMobile() && !confirm('Delete this lead permanently?')) return;
     
-    // Remove from local state immediately
-    setLeads(leads.filter(l => l.id !== leadId));
-    setShowDetails(false);
-    
-    // Clean up localStorage entries
-    const groupAssignments = JSON.parse(localStorage.getItem('lead_group_assignments') || '{}');
-    delete groupAssignments[leadId];
-    localStorage.setItem('lead_group_assignments', JSON.stringify(groupAssignments));
-    
-    const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-    delete followUps[leadId];
-    localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
-    
-    const scheduleNotesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-    delete scheduleNotesMap[leadId];
-    localStorage.setItem('lead_schedule_notes', JSON.stringify(scheduleNotesMap));
-    
-    const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-    delete statusUpdates[leadId];
-    localStorage.setItem('lead_status_updates', JSON.stringify(statusUpdates));
-    
-    // Try to delete from Supabase (non-blocking)
     try {
       await deleteLead(leadId);
-    } catch (error) {
-      console.error('Error deleting lead from Supabase:', error);
+      setLeads(prev => prev.filter(l => l.id !== leadId));
+      setShowDetails(false);
+    } catch {
+      // DataErrorBanner shows the failure; the lead stays visible.
     }
   };
 
@@ -271,10 +244,8 @@ export default function PipelinePage() {
 
   const getLeadsByStage = (stageId) => {
     return leads.filter(l => {
-      const status = (l.status || 'new').toLowerCase();
-      const matchesStage = stageId === 'new' 
-        ? status === 'new' || status === 'lead' || status === 'no email found'
-        : status === stageId;
+      const status = normalizePipelineStatus(l.status);
+      const matchesStage = status === stageId;
       
       if (!matchesStage) return false;
       
@@ -294,14 +265,40 @@ export default function PipelinePage() {
   };
 
   const getStageCount = (stageId) => getLeadsByStage(stageId).length;
+  const visibleLeads = PIPELINE_STAGES.flatMap((stage) => getLeadsByStage(stage.id))
+    .filter((lead, index, array) => array.findIndex((candidate) => candidate.id === lead.id) === index);
+
+  const toggleLeadSelection = (leadId) => {
+    setSelectedLeadIds((current) => current.includes(leadId) ? current.filter((id) => id !== leadId) : [...current, leadId]);
+  };
+
+  const applyBulkStatus = async () => {
+    if (!selectedLeadIds.length || bulkUpdating) return;
+    setBulkUpdating(true);
+    const previous = leads;
+    setLeads((current) => current.map((lead) => selectedLeadIds.includes(lead.id) ? { ...lead, status: bulkStatus } : lead));
+    const results = await Promise.all(selectedLeadIds.map(async (leadId) => ({ leadId, saved: await updateLead(leadId, { status: bulkStatus }).catch(() => null) })));
+    const failedIds = new Set(results.filter((result) => !result.saved).map((result) => result.leadId));
+    if (failedIds.size) {
+      setLeads((current) => current.map((lead) => {
+        if (!failedIds.has(lead.id)) return lead;
+        return { ...lead, status: previous.find((candidate) => candidate.id === lead.id)?.status || lead.status };
+      }));
+      alert(`${failedIds.size} lead${failedIds.size === 1 ? '' : 's'} could not be updated. Successful updates were preserved.`);
+      setSelectedLeadIds((current) => current.filter((id) => failedIds.has(id)));
+    } else {
+      setSelectedLeadIds([]);
+    }
+    setBulkUpdating(false);
+  };
 
   const getTotalValue = () => {
-    return leads.filter(l => (l.status || 'new').toLowerCase() === 'won').length;
+    return leads.filter(l => normalizePipelineStatus(l.status) === 'won').length;
   };
 
   const getConversionRate = () => {
     if (leads.length === 0) return 0;
-    const won = leads.filter(l => (l.status || 'new').toLowerCase() === 'won').length;
+    const won = leads.filter(l => normalizePipelineStatus(l.status) === 'won').length;
     return ((won / leads.length) * 100).toFixed(1);
   };
 
@@ -397,6 +394,23 @@ export default function PipelinePage() {
           </div>
         </div>
 
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '16px' }}>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <button type="button" className={viewMode === 'kanban' ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'} onClick={() => setViewMode('kanban')}>Kanban</button>
+            <button type="button" className={viewMode === 'list' ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'} onClick={() => setViewMode('list')}>List</button>
+          </div>
+          {viewMode === 'list' && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{selectedLeadIds.length} selected</span>
+              <select value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)} className="input" style={{ width: 'auto', minWidth: '170px', padding: '7px 10px', fontSize: '12px' }}>
+                {PIPELINE_STAGES.map((stage) => <option key={stage.id} value={stage.id}>Move to {stage.shortLabel}</option>)}
+              </select>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulkStatus} disabled={!selectedLeadIds.length || bulkUpdating}>{bulkUpdating ? 'Updating...' : 'Apply to selected'}</button>
+            </div>
+          )}
+        </div>
+
+        {viewMode === 'kanban' && (
         <div style={{ display: 'flex', gap: '16px', overflowX: 'auto', paddingBottom: '16px', minHeight: '500px' }}>
           {PIPELINE_STAGES.map(stage => {
             const stageLeads = getLeadsByStage(stage.id);
@@ -458,10 +472,7 @@ export default function PipelinePage() {
                       key={lead.id}
                       draggable
                       onDragStart={(e) => handleDragStart(e, lead)}
-                      onClick={() => {
-                        setSelectedLead(lead);
-                        setShowDetails(true);
-                      }}
+                      onClick={() => openLeadDetails(lead)}
                       className="card"
                       style={{
                         cursor: 'grab',
@@ -509,7 +520,7 @@ export default function PipelinePage() {
                           </div>
                         )}
                         <select
-                          value={(lead.status || 'new').toLowerCase()}
+                          value={normalizePipelineStatus(lead.status)}
                           onChange={(e) => {
                             e.stopPropagation();
                             handleStatusChange(lead.id, e.target.value);
@@ -530,6 +541,45 @@ export default function PipelinePage() {
             );
           })}
         </div>
+        )}
+
+        {viewMode === 'list' && (
+          <div className="card" style={{ marginBottom: '20px', overflow: 'hidden' }}>
+            <div className="card-body" style={{ padding: 0, overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '880px' }}>
+                <thead>
+                  <tr style={{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '.06em' }}>
+                    <th style={{ padding: '12px', textAlign: 'left' }}><input type="checkbox" aria-label="Select all visible leads" checked={visibleLeads.length > 0 && visibleLeads.every((lead) => selectedLeadIds.includes(lead.id))} onChange={(e) => setSelectedLeadIds(e.target.checked ? visibleLeads.map((lead) => lead.id) : [])} /></th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Business</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Stage</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Contact</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>MRR</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Follow-up</th>
+                    <th style={{ padding: '12px', textAlign: 'left' }}>Next action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleLeads.map((lead) => (
+                    <tr key={lead.id} onClick={() => openLeadDetails(lead)} style={{ borderTop: '1px solid var(--border-light)', cursor: 'pointer' }}>
+                      <td style={{ padding: '12px' }} onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${lead.business_name || 'lead'}`} checked={selectedLeadIds.includes(lead.id)} onChange={() => toggleLeadSelection(lead.id)} /></td>
+                      <td style={{ padding: '12px' }}><strong>{lead.business_name || 'Unknown'}</strong><br /><small style={{ color: 'var(--text-muted)' }}>{lead.city || ''}{lead.city && lead.state ? ', ' : ''}{lead.state || ''}</small></td>
+                      <td style={{ padding: '12px' }} onClick={(e) => e.stopPropagation()}>
+                        <select value={normalizePipelineStatus(lead.status)} onChange={(e) => handleStatusChange(lead.id, e.target.value)} className="input" style={{ minWidth: '150px', padding: '5px 8px', fontSize: '12px' }}>
+                          {PIPELINE_STAGES.map((stage) => <option key={stage.id} value={stage.id}>{stage.shortLabel}</option>)}
+                        </select>
+                      </td>
+                      <td style={{ padding: '12px' }}><small>{lead.email || lead.phone || 'No public contact'}</small></td>
+                      <td style={{ padding: '12px' }}>${Number(lead.monthly_recurring_revenue || 0).toLocaleString()}</td>
+                      <td style={{ padding: '12px' }}><small>{lead.follow_up_date ? new Date(lead.follow_up_date).toLocaleDateString() : '—'}</small></td>
+                      <td style={{ padding: '12px' }}><small>{lead.next_action || '—'}</small></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {visibleLeads.length === 0 && <p style={{ padding: '24px', color: 'var(--text-muted)', textAlign: 'center' }}>No leads match the current filters.</p>}
+            </div>
+          </div>
+        )}
 
         {leads.length === 0 && !loading && (
           <div className="card" style={{ textAlign: 'center', padding: '40px', marginTop: '24px' }}>
@@ -622,7 +672,7 @@ export default function PipelinePage() {
                           handleStatusChange(selectedLead.id, stage.id);
                           setSelectedLead({ ...selectedLead, status: stage.id });
                         }}
-                        className={(selectedLead.status || 'new').toLowerCase() === stage.id ? 'btn btn-primary' : 'btn btn-outline'}
+                        className={normalizePipelineStatus(selectedLead.status) === stage.id ? 'btn btn-primary' : 'btn btn-outline'}
                         style={{ fontSize: '12px', padding: '4px 10px' }}
                       >
                         {stage.label}
@@ -668,6 +718,63 @@ export default function PipelinePage() {
                     )}
                   </div>
                 </div>
+
+                {/* Commercial details */}
+                <div className="lead-detail-section">
+                  <p className="lead-detail-label">Sales Details</p>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Industry
+                      <input key={`industry-${selectedLead.id}`} type="text" defaultValue={selectedLead.industry || selectedLead.category || ''} onBlur={(e) => updateCommercialField('industry', e.target.value)} className="input" placeholder="Commercial office" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Estimated contract value
+                      <input key={`estimated-${selectedLead.id}-${selectedLead.estimated_value || 0}`} type="number" min="0" step="50" defaultValue={selectedLead.estimated_value || 0} onBlur={(e) => updateCommercialField('estimated_value', e.target.value)} className="input" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Monthly recurring revenue
+                      <input key={`mrr-${selectedLead.id}-${selectedLead.monthly_recurring_revenue || 0}`} type="number" min="0" step="50" defaultValue={selectedLead.monthly_recurring_revenue || 0} onBlur={(e) => updateCommercialField('monthly_recurring_revenue', e.target.value)} className="input" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Proposal value
+                      <input key={`proposal-${selectedLead.id}-${selectedLead.proposal_value || 0}`} type="number" min="0" step="50" defaultValue={selectedLead.proposal_value || 0} onBlur={(e) => updateCommercialField('proposal_value', e.target.value)} className="input" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Walkthrough / meeting time
+                      <input key={`walkthrough-${selectedLead.id}-${selectedLead.walkthrough_at || ''}`} type="datetime-local" defaultValue={dateTimeLocalValue(selectedLead.walkthrough_at)} onBlur={(e) => updateCommercialField('walkthrough_at', e.target.value ? new Date(e.target.value).toISOString() : null)} className="input" />
+                    </label>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Proposal sent date
+                      <input key={`proposal-date-${selectedLead.id}-${selectedLead.proposal_sent_at || ''}`} type="date" defaultValue={selectedLead.proposal_sent_at ? new Date(selectedLead.proposal_sent_at).toISOString().slice(0, 10) : ''} onBlur={(e) => updateCommercialField('proposal_sent_at', e.target.value ? new Date(`${e.target.value}T12:00:00`).toISOString() : null)} className="input" />
+                    </label>
+                    <label style={{ gridColumn: 'span 2', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Next action
+                      <input key={`next-action-${selectedLead.id}`} type="text" defaultValue={selectedLead.next_action || ''} onBlur={(e) => updateCommercialField('next_action', e.target.value)} className="input" placeholder="Call after walkthrough, send proposal, confirm decision..." />
+                    </label>
+                  </div>
+                </div>
+
+                {(normalizePipelineStatus(selectedLead.status) === 'won' || normalizePipelineStatus(selectedLead.status) === 'lost') && (
+                  <div className="lead-detail-section">
+                    <p className="lead-detail-label">{normalizePipelineStatus(selectedLead.status) === 'won' ? 'Won reason' : 'Lost reason'}</p>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <input
+                        type="text"
+                        value={outcomeReason}
+                        onChange={(e) => setOutcomeReason(e.target.value)}
+                        className="input"
+                        placeholder={normalizePipelineStatus(selectedLead.status) === 'won' ? 'Why did they choose MCS?' : 'Why was the contract lost?'}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => updateCommercialField(normalizePipelineStatus(selectedLead.status) === 'won' ? 'won_reason' : 'lost_reason', outcomeReason)}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Contact Info */}
                 <div className="lead-detail-section">
@@ -746,6 +853,33 @@ export default function PipelinePage() {
                     />
                     <button onClick={() => handleAddNote(selectedLead.id)} className="btn btn-outline btn-sm">Add Note</button>
                   </div>
+                </div>
+
+                {/* Communication and sales timeline */}
+                <div className="lead-detail-section">
+                  <p className="lead-detail-label">Communication History</p>
+                  {timelineLoading ? (
+                    <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Loading complete lead timeline...</p>
+                  ) : timeline.length === 0 ? (
+                    <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>No outreach, replies or sales activity recorded yet.</p>
+                  ) : (
+                    <div style={{ maxHeight: '280px', overflowY: 'auto', paddingRight: '4px' }}>
+                      {timeline.map((item) => (
+                        <div key={item.id} style={{ borderLeft: `3px solid ${item.type === 'reply' ? 'var(--success)' : item.type === 'message' ? 'var(--primary)' : 'var(--border)'}`, padding: '8px 0 8px 12px', marginBottom: '8px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'baseline' }}>
+                            <strong style={{ fontSize: '12px', color: 'var(--text-primary)', textTransform: 'capitalize' }}>{item.title}</strong>
+                            <small style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{item.timestamp ? new Date(item.timestamp).toLocaleString() : ''}</small>
+                          </div>
+                          {item.subject && <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '4px 0 0', fontWeight: 600 }}>{item.subject}</p>}
+                          {item.body && <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>{String(item.body).slice(0, 260)}{String(item.body).length > 260 ? '…' : ''}</p>}
+                          <small style={{ display: 'block', color: 'var(--text-muted)', fontSize: '11px', marginTop: '4px' }}>
+                            {[item.provider, item.status, item.sender ? `from ${item.sender}` : '', item.recipient ? `to ${item.recipient}` : ''].filter(Boolean).join(' · ')}
+                          </small>
+                          {item.error && <small style={{ display: 'block', color: 'var(--error)', fontSize: '11px', marginTop: '3px' }}>{item.error}</small>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Actions */}
@@ -862,42 +996,16 @@ export default function PipelinePage() {
                     onClick={async () => {
                       if (!meetingDate) return;
                       const dateTime = meetingTime ? `${meetingDate}T${meetingTime}` : meetingDate;
-                      const newStatus = meetingType === 'meeting' ? 'meeting_booked' : 'walkthrough';
+                      const newStatus = 'walkthrough_scheduled';
                       
-                      // Save to localStorage first (always works)
-                      const followUps = JSON.parse(localStorage.getItem('lead_follow_up_dates') || '{}');
-                      followUps[selectedLead.id] = dateTime;
-                      localStorage.setItem('lead_follow_up_dates', JSON.stringify(followUps));
-                      
-                      const meetingNotesMap = JSON.parse(localStorage.getItem('lead_schedule_notes') || '{}');
-                      meetingNotesMap[selectedLead.id] = meetingNotes;
-                      localStorage.setItem('lead_schedule_notes', JSON.stringify(meetingNotesMap));
-                      
-                      const statusUpdates = JSON.parse(localStorage.getItem('lead_status_updates') || '{}');
-                      statusUpdates[selectedLead.id] = newStatus;
-                      localStorage.setItem('lead_status_updates', JSON.stringify(statusUpdates));
-                      
-                      // Update local state immediately
-                      setLeads(leads.map(l => l.id === selectedLead.id ? {
-                        ...l,
+                      const saved = await saveLeadFields(selectedLead.id, {
                         status: newStatus,
+                        walkthrough_at: new Date(dateTime).toISOString(),
                         follow_up_date: dateTime,
-                        schedule_notes: meetingNotes
-                      } : l));
-                      setSelectedLead({
-                        ...selectedLead,
-                        status: newStatus,
-                        follow_up_date: dateTime,
+                        next_action: meetingType === 'walkthrough' ? 'Complete walkthrough and prepare proposal' : 'Complete meeting and agree on next step',
                         schedule_notes: meetingNotes
                       });
-                      setShowMeetingModal(false);
-                      
-                      // Try to update status in Supabase (non-blocking)
-                      try {
-                        await updateLead(selectedLead.id, { status: newStatus });
-                      } catch (error) {
-                        console.error('Error updating lead status in Supabase:', error);
-                      }
+                      if (saved) setShowMeetingModal(false);
                     }}
                     className="btn btn-primary"
                     style={{ flex: 1 }}

@@ -157,7 +157,7 @@ INSERT INTO accounts (name) VALUES ('Minor Cleaning Service');
 
 -- Insert your user account
 INSERT INTO users (name, email, password, account_id, role) 
-VALUES ('James Minor', 'james@minorcleaning.com', 'password123', (SELECT id FROM accounts WHERE name = 'Minor Cleaning Service'), 'admin');
+VALUES ('James Minor', 'james@minorcleaning.com', NULL, (SELECT id FROM accounts WHERE name = 'Minor Cleaning Service'), 'admin');
 
 -- Enable Row Level Security (RLS)
 ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;
@@ -239,7 +239,7 @@ import { getLeads, addLead } from '@/services/supabaseService';
 
 ## Testing Checklist
 
-- [ ] Login works with james@minorcleaning.com / password123
+- [ ] Login works with your email / your password
 - [ ] Dashboard shows 0/0/0/0 initially
 - [ ] Can add leads and they persist
 - [ ] Can add clients and they persist

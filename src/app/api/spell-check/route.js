@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireMember } from '@/lib/server/auth';
 import nspell from 'nspell';
 import dict from 'dictionary-en';
 
@@ -44,6 +45,9 @@ const emailPattern = /\S+@\S+\.\S+/g;
 const numberPattern = /\b\d[\d,]*\b/g;
 
 export async function POST(request) {
+  const auth = await requireMember(request);
+  if (auth.response) return auth.response;
+
   try {
     const { text, ignore = [] } = await request.json();
 

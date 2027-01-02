@@ -1,0 +1,20 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "integration/**": false,
+      "integration/fluxone-v2-phase-b": true
+    }
+  },
+  "functions": {
+    "src/app/api/outreach/worker-scheduled/route.js": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "fluxone-controlled-outreach-worker": {
+      "schedule": "*/15 * * * *",
+      "function": "api/outreach/worker-scheduled"
+    }
+  }
+}

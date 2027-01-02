@@ -1,13 +1,23 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { searchAndEnrichBusinesses, searchBusinesses } from '@/services/dataService';
+import { searchAndEnrichBusinesses } from '@/services/dataService';
 import { addLead, getLeads } from '@/services/supabaseService';
+import { PIPELINE_STAGES } from '@/lib/salesPipeline';
+import { businessDuplicateKeys, qualifyBusiness, resultKey } from '@/lib/leadQualification';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
 
+const INDUSTRY_PRESETS = [
+  'commercial offices', 'apartment complexes', 'property management companies', 'automotive dealerships',
+  'manufacturing facilities', 'industrial businesses', 'warehouses', 'medical offices', 'dental offices',
+  'fitness centers', 'retail stores', 'restaurants', 'construction companies', 'post-construction cleaning',
+  'financial institutions', 'educational facilities', 'churches', 'hotels'
+];
+
 export default function LeadFinderPage() {
-  const [searchQuery, setSearchQuery] = useState('');
+  const [industry, setIndustry] = useState('commercial offices');
+  const [location, setLocation] = useState('Sioux Falls, SD');
   const [bulkQueries, setBulkQueries] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [bulkResults, setBulkResults] = useState([]);
@@ -16,41 +26,118 @@ export default function LeadFinderPage() {
   const [selectedBusiness, setSelectedBusiness] = useState(null);
   const [showDetails, setShowDetails] = useState(false);
   const [savedLeads, setSavedLeads] = useState([]);
-  const [savedLeadIds, setSavedLeadIds] = useState(new Set());
+  const [savedLeadKeys, setSavedLeadKeys] = useState(new Set());
   const [filterCategory, setFilterCategory] = useState('all');
   const [sortBy, setSortBy] = useState('name');
   const [searchMode, setSearchMode] = useState('single');
   const [savingLead, setSavingLead] = useState(null);
   const [leadStatus, setLeadStatus] = useState('new');
-
-  useEffect(() => {
-    fetchSavedLeads();
-  }, []);
+  const [targetCount, setTargetCount] = useState('25');
+  const [selectedResultKeys, setSelectedResultKeys] = useState([]);
+  const [searchHistory, setSearchHistory] = useState([]);
+  const [actionMessage, setActionMessage] = useState(null);
 
   const fetchSavedLeads = async () => {
     try {
       const result = await getLeads();
       const leadsArray = result?.success !== undefined ? (result.data || []) : (Array.isArray(result) ? result : []);
       setSavedLeads(leadsArray);
-      const ids = new Set(leadsArray.map(l => l.business_name || l.businessName || l.name));
-      setSavedLeadIds(ids);
+      const keys = new Set(leadsArray.flatMap((lead) => businessDuplicateKeys(lead)));
+      setSavedLeadKeys(keys);
     } catch (error) {
       console.warn('Error fetching saved leads:', error);
     }
   };
 
-  const handleSingleSearch = async () => {
-    if (!searchQuery.trim()) {
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      fetchSavedLeads();
+      try {
+        const preferences = JSON.parse(localStorage.getItem('fluxone_lead_finder_preferences') || 'null');
+        if (preferences) {
+          if (preferences.industry) setIndustry(preferences.industry);
+          if (preferences.location) setLocation(preferences.location);
+          if (preferences.targetCount) setTargetCount(preferences.targetCount);
+        }
+        const history = JSON.parse(localStorage.getItem('fluxone_lead_search_history') || '[]');
+        if (Array.isArray(history)) setSearchHistory(history.slice(0, 8));
+      } catch {
+        // Invalid browser preferences should never block lead discovery.
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('fluxone_lead_finder_preferences', JSON.stringify({ industry, location, targetCount }));
+    } catch {
+      // Browser storage can be unavailable in hardened privacy modes.
+    }
+  }, [industry, location, targetCount]);
+
+  const rememberSearch = () => {
+    const item = { industry: industry.trim(), location: location.trim(), targetCount, searchedAt: new Date().toISOString() };
+    if (!item.industry || !item.location) return;
+    setSearchHistory((current) => {
+      const next = [item, ...current.filter((entry) => entry.industry !== item.industry || entry.location !== item.location)].slice(0, 8);
+      try { localStorage.setItem('fluxone_lead_search_history', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setSearchResults([]));
+    return () => window.cancelAnimationFrame(frame);
+  }, [industry, location]);
+
+  const handleSearch = async () => {
+    if (!industry.trim() && !location.trim()) {
       setSearchResults([]);
       return;
     }
     setSearching(true);
     try {
-      const results = await searchAndEnrichBusinesses(searchQuery);
+      const results = await searchAndEnrichBusinesses({
+        industry,
+        location,
+        targetCount: Number(targetCount),
+        findMore: false,
+        maxPages: 2
+      });
       setSearchResults(results);
+      clearSelectionsForMissingResults(results);
+      rememberSearch();
     } catch (error) {
       console.warn('Search error:', error);
       setSearchResults([]);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleFindMoreLeads = async () => {
+    if (!industry.trim() && !location.trim()) {
+      return;
+    }
+    if (searchResults.length > 0 && searchResults[0]?.isSetupMessage) {
+      return;
+    }
+    setSearching(true);
+    try {
+      const results = await searchAndEnrichBusinesses({
+        industry,
+        location,
+        targetCount: Number(targetCount),
+        findMore: true,
+        maxPages: 2,
+        maxQueryVariations: 5,
+        existingResults: searchResults
+      });
+      setSearchResults(results);
+      clearSelectionsForMissingResults(results);
+    } catch (error) {
+      console.warn('Find More Leads error:', error);
     } finally {
       setSearching(false);
     }
@@ -79,6 +166,7 @@ export default function LeadFinderPage() {
           const mapped = results.map(r => ({ ...r, searchQuery: query }));
           allResults.push(...mapped);
           setBulkResults([...allResults]);
+          clearSelectionsForMissingResults(allResults);
         } catch (error) {
           console.warn(`Error searching "${query}":`, error);
         }
@@ -91,13 +179,16 @@ export default function LeadFinderPage() {
     }
   };
 
-  const handleSaveLead = async (business) => {
-    setSavingLead(business.place_id || business.id);
+  const industryForBusiness = (business) => (searchMode === 'single' ? industry : (business?.searchQuery || industry || ''));
+
+  const handleSaveLead = async (business, { refresh = true } = {}) => {
+    if (!business || business.isSetupMessage) return 'failed';
+    if (isLeadSaved(business)) return 'duplicate';
+    setSavingLead(resultKey(business));
     try {
-      const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
       const contacts = business.contacts || [];
       const contactNames = contacts.map(c => c.name).filter(Boolean).join('; ');
-      const contactTitles = contacts.map(c => `${c.name} (${c.position})`).filter(Boolean).join('; ');
+      const qualification = qualifyBusiness(business, industryForBusiness(business));
       const leadData = {
         businessName: business.name,
         contactName: business.primary_contact_name || contactNames || '',
@@ -105,12 +196,14 @@ export default function LeadFinderPage() {
         email: business.email || '',
         address: business.address || business.formatted_address || '',
         notes: `Source: ${business.source || 'Google Places'}${business.email_confidence ? ` | Email confidence: ${business.email_confidence}%` : ''}${business.rating ? ` | Rating: ${business.rating}` : ''}${business.rating_count ? ` | Reviews: ${business.rating_count}` : ''}${business.primary_contact_name ? ` | Key Contact: ${business.primary_contact_name} (${business.primary_contact_title})` : ''}${business.opening_hours?.weekdayText ? ` | Hours: ${business.opening_hours.weekdayText.join(', ')}` : ''}`,
-        status: leadStatus,
-        account_id: currentUser.account_id,
+        status: leadStatus === 'new' && qualification.qualified ? 'qualified' : leadStatus,
+        lead_score: qualification.score,
+        industry: industryForBusiness(business),
         category: business.types ? business.types.join(', ') : '',
         website: business.website || '',
         rating: business.rating || 0,
         rating_count: business.rating_count || business.user_ratings_total || 0,
+        source: business.source || 'Google Places',
         domain: business.domain || '',
         city: business.city || '',
         state: business.state || '',
@@ -125,30 +218,49 @@ export default function LeadFinderPage() {
         reviews: business.reviews ? JSON.stringify(business.reviews) : '',
         google_url: business.google_url || '',
       };
-      
+
       await addLead(leadData);
-      await fetchSavedLeads();
-      setSavingLead(null);
+      if (refresh) await fetchSavedLeads();
+      return 'saved';
     } catch (error) {
       console.warn('Error saving lead:', error);
+      return /duplicate|already exists/i.test(error?.message || '') ? 'duplicate' : 'failed';
+    } finally {
       setSavingLead(null);
     }
   };
 
-  const handleSaveAll = async (results) => {
-    const unsaved = results.filter(r => !savedLeadIds.has(r.name));
-    if (unsaved.length === 0) {
-      alert('All results are already saved!');
+  const handleSaveMany = async (results, label = 'selected') => {
+    const unique = [];
+    const seen = new Set();
+    for (const result of results || []) {
+      const key = resultKey(result);
+      if (!seen.has(key) && !result.isSetupMessage && !isLeadSaved(result)) {
+        seen.add(key);
+        unique.push(result);
+      }
+    }
+    if (unique.length === 0) {
+      setActionMessage({ type: 'info', text: 'No unsaved eligible leads are available in that selection.' });
       return;
     }
-    
-    if (!confirm(`Save ${unsaved.length} leads to pipeline?`)) return;
-    
-    for (const business of unsaved) {
-      await handleSaveLead(business);
+    if (!confirm(`Save ${unique.length} ${label} leads to pipeline?`)) return;
+
+    const counts = { saved: 0, duplicate: 0, failed: 0 };
+    for (let index = 0; index < unique.length; index += 5) {
+      const batch = unique.slice(index, index + 5);
+      const outcomes = await Promise.all(batch.map((business) => handleSaveLead(business, { refresh: false })));
+      for (const outcome of outcomes) counts[outcome === 'saved' ? 'saved' : outcome === 'duplicate' ? 'duplicate' : 'failed'] += 1;
     }
-    alert(`Saved ${unsaved.length} leads!`);
+    await fetchSavedLeads();
+    setSelectedResultKeys([]);
+    setActionMessage({
+      type: counts.failed ? 'warning' : 'success',
+      text: `${counts.saved} leads saved${counts.duplicate ? `, ${counts.duplicate} duplicates skipped` : ''}${counts.failed ? `, ${counts.failed} failed` : ''}.`,
+    });
   };
+
+  const handleSaveAll = async (results) => handleSaveMany(results, 'filtered');
 
   const exportToCSV = (results) => {
     if (!results || results.length === 0) {
@@ -190,8 +302,16 @@ export default function LeadFinderPage() {
     document.body.removeChild(link);
   };
 
-  const isLeadSaved = (business) => {
-    return savedLeadIds.has(business.name);
+  const isLeadSaved = (business) => businessDuplicateKeys(business).some((key) => savedLeadKeys.has(key));
+
+  const toggleResultSelection = (business) => {
+    const key = resultKey(business);
+    setSelectedResultKeys((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key]);
+  };
+
+  const clearSelectionsForMissingResults = (results) => {
+    const keys = new Set((results || []).map(resultKey));
+    setSelectedResultKeys((current) => current.filter((key) => keys.has(key)));
   };
 
   const getFilteredResults = () => {
@@ -224,6 +344,9 @@ export default function LeadFinderPage() {
   };
 
   const filteredResults = getFilteredResults();
+  const currentResultSet = searchMode === 'single' ? searchResults : bulkResults;
+  const selectedResults = currentResultSet.filter((business) => selectedResultKeys.includes(resultKey(business)));
+  const qualifiedResults = filteredResults.filter((business) => qualifyBusiness(business, industryForBusiness(business)).qualified);
 
   const categories = [
     { value: 'all', label: 'All Results' },
@@ -272,29 +395,98 @@ export default function LeadFinderPage() {
           <div className="card" style={{ marginBottom: '24px' }}>
             <div className="card-body">
               <h3 style={{ fontSize: '18px', fontWeight: '600', color: 'var(--text-primary)', marginBottom: '12px' }}>
-            Single Search
+            Lead Search
           </h3>
           <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
-            Search for businesses by type and location (e.g., "dental offices in Minneapolis MN")
+            Enter an industry and location. Search returns the target number of unique businesses.
           </p>
-          <div style={{ display: 'flex', gap: '12px' }}>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSingleSearch()}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                Industry
+              </label>
+              <input
+                type="text"
+                value={industry}
+                onChange={(e) => setIndustry(e.target.value)}
+                placeholder="e.g., apartments, dental office"
+                className="input"
+                style={{ width: '100%' }}
+                list="fluxone-industry-presets"
+              />
+              <datalist id="fluxone-industry-presets">
+                {INDUSTRY_PRESETS.map((preset) => <option key={preset} value={preset} />)}
+              </datalist>
+              <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginTop: '7px' }}>
+                {INDUSTRY_PRESETS.slice(0, 6).map((preset) => (
+                  <button key={preset} type="button" onClick={() => setIndustry(preset)} className="btn btn-outline" style={{ fontSize: '11px', padding: '3px 8px' }}>
+                    {preset.replace(/\b\w/g, (letter) => letter.toUpperCase())}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                Location
+              </label>
+              <input
+                type="text"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                placeholder="e.g., Sioux Falls, SD"
+                className="input"
+                style={{ width: '100%' }}
+              />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              value={targetCount}
+              onChange={(e) => setTargetCount(e.target.value)}
               className="input"
-              placeholder="e.g., restaurants in Chicago IL"
-              style={{ flex: 1 }}
-            />
+              style={{ width: 'auto' }}
+            >
+              <option value="25">25 leads</option>
+              <option value="50">50 leads</option>
+              <option value="100">100 leads</option>
+            </select>
             <button
-              onClick={handleSingleSearch}
+              onClick={handleSearch}
               disabled={searching}
               className="btn btn-primary"
             >
               {searching ? 'Searching...' : 'Search'}
             </button>
+            <button
+              onClick={handleFindMoreLeads}
+              disabled={searching || searchResults.length === 0}
+              className="btn btn-outline"
+            >
+              {searching ? 'Searching...' : 'Find More Leads'}
+            </button>
           </div>
+          {searchHistory.length > 0 && (
+            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border-light)' }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginRight: '8px' }}>Recent searches:</span>
+              <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
+                {searchHistory.map((entry) => (
+                  <button
+                    key={`${entry.industry}-${entry.location}`}
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ fontSize: '11px', padding: '3px 8px' }}
+                    onClick={() => {
+                      setIndustry(entry.industry);
+                      setLocation(entry.location);
+                      setTargetCount(entry.targetCount || '25');
+                    }}
+                  >
+                    {entry.industry} · {entry.location}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
             </div>
           </div>
         )}
@@ -328,6 +520,15 @@ export default function LeadFinderPage() {
           </div>
         )}
 
+        {actionMessage && (
+          <div className="card" style={{ marginBottom: '16px', borderLeft: `4px solid ${actionMessage.type === 'success' ? 'var(--success)' : actionMessage.type === 'warning' ? 'var(--warning)' : 'var(--info)'}` }}>
+            <div className="card-body" style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+              <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{actionMessage.text}</span>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setActionMessage(null)}>Dismiss</button>
+            </div>
+          </div>
+        )}
+
         {/* Results */}
         {filteredResults.length > 0 && (
           <>
@@ -346,7 +547,7 @@ export default function LeadFinderPage() {
                   </button>
                 ))}
               </div>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
@@ -358,11 +559,34 @@ export default function LeadFinderPage() {
                   <option value="reviews">Sort by Reviews</option>
                 </select>
                 <button
+                  onClick={() => setSelectedResultKeys(filteredResults.filter((business) => !business.isSetupMessage && !isLeadSaved(business)).map(resultKey))}
+                  className="btn btn-outline"
+                  style={{ fontSize: '13px' }}
+                >
+                  Select eligible
+                </button>
+                <button
+                  onClick={() => handleSaveMany(selectedResults, 'selected')}
+                  disabled={!selectedResults.length}
+                  className="btn btn-primary"
+                  style={{ fontSize: '13px' }}
+                >
+                  Save selected ({selectedResults.length})
+                </button>
+                <button
+                  onClick={() => handleSaveMany(qualifiedResults, 'qualified')}
+                  disabled={!qualifiedResults.length}
+                  className="btn btn-outline"
+                  style={{ fontSize: '13px' }}
+                >
+                  Save qualified ({qualifiedResults.length})
+                </button>
+                <button
                   onClick={() => handleSaveAll(filteredResults)}
                   className="btn btn-success"
                   style={{ fontSize: '13px' }}
                 >
-                  Save All to Pipeline
+                  Save all
                 </button>
                 <button
                   onClick={() => exportToCSV(filteredResults)}
@@ -376,7 +600,7 @@ export default function LeadFinderPage() {
 
             {/* Results Count */}
             <div style={{ marginBottom: '12px', fontSize: '14px', color: 'var(--text-secondary)' }}>
-              Showing {filteredResults.length} {filteredResults.length === 1 ? 'result' : 'results'}
+              {savedLeads.length} in pipeline · Found {searchMode === 'single' ? searchResults.length : bulkResults.length} unique {searchMode === 'single' ? (searchResults.length === 1 ? 'business' : 'businesses') : (bulkResults.length === 1 ? 'result' : 'results')}
               {searchMode === 'bulk' && bulkResults.length > 0 && ` (${bulkResults.length} total found)`}
             </div>
 
@@ -398,15 +622,32 @@ export default function LeadFinderPage() {
                 >
                   <div className="card-body">
                     {/* Header */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px', gap: '8px' }}>
+                      {!business.isSetupMessage && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${business.name || 'business'}`}
+                          checked={selectedResultKeys.includes(resultKey(business))}
+                          disabled={isLeadSaved(business)}
+                          onChange={() => toggleResultSelection(business)}
+                          style={{ marginTop: '3px' }}
+                        />
+                      )}
                       <h3 style={{ fontSize: '16px', fontWeight: '600', color: 'var(--text-primary)', margin: '0', flex: 1 }}>
                         {business.name}
                       </h3>
-                      {business.isSetupMessage ? (
-                        <span className="badge badge-blue" style={{ fontSize: '11px' }}>Setup Required</span>
-                      ) : isLeadSaved(business) ? (
-                        <span className="badge badge-success" style={{ fontSize: '11px' }}>Saved</span>
-                      ) : null}
+                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {!business.isSetupMessage && (
+                          <span className={`badge ${qualifyBusiness(business, industryForBusiness(business)).qualified ? 'badge-blue' : 'badge-gray'}`} style={{ fontSize: '10px' }}>
+                            {qualifyBusiness(business, industryForBusiness(business)).priority} · {qualifyBusiness(business, industryForBusiness(business)).score}
+                          </span>
+                        )}
+                        {business.isSetupMessage ? (
+                          <span className="badge badge-blue" style={{ fontSize: '11px' }}>Setup Required</span>
+                        ) : isLeadSaved(business) ? (
+                          <span className="badge badge-success" style={{ fontSize: '11px' }}>Saved</span>
+                        ) : null}
+                      </div>
                     </div>
 
                     {/* Setup message */}
@@ -530,11 +771,11 @@ export default function LeadFinderPage() {
                         </button>
                         <button
                           onClick={() => handleSaveLead(business)}
-                          disabled={isLeadSaved(business) || savingLead === (business.place_id || business.id)}
+                          disabled={isLeadSaved(business) || savingLead === resultKey(business)}
                           className={isLeadSaved(business) ? 'btn btn-success' : 'btn btn-primary'}
                           style={{ fontSize: '12px', padding: '6px 12px', flex: 1 }}
                         >
-                          {savingLead === (business.place_id || business.id) ? 'Saving...' : isLeadSaved(business) ? 'Saved ✓' : 'Save to Pipeline'}
+                          {savingLead === resultKey(business) ? 'Saving...' : isLeadSaved(business) ? 'Saved ✓' : 'Save to Pipeline'}
                         </button>
                       </div>
                     )}
@@ -546,7 +787,7 @@ export default function LeadFinderPage() {
         )}
 
         {/* Empty States */}
-        {!searching && !bulkSearching && filteredResults.length === 0 && (searchQuery || bulkQueries) && (
+        {!searching && !bulkSearching && filteredResults.length === 0 && (industry || location || bulkQueries) && (
           <div className="card" style={{ textAlign: 'center', padding: '40px' }}>
             <div className="card-body">
               <p style={{ fontSize: '16px', color: 'var(--text-secondary)', margin: 0 }}>
@@ -556,7 +797,7 @@ export default function LeadFinderPage() {
           </div>
         )}
 
-        {!searching && !bulkSearching && filteredResults.length === 0 && !searchQuery && !bulkQueries && (
+        {!searching && !bulkSearching && filteredResults.length === 0 && !industry && !location && !bulkQueries && (
           <div className="card" style={{ textAlign: 'center', padding: '40px' }}>
             <div className="card-body">
               <div style={{ fontSize: '48px', marginBottom: '12px' }}>🔍</div>
@@ -564,7 +805,7 @@ export default function LeadFinderPage() {
                 Start Searching for Leads
               </h3>
               <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: 0 }}>
-                Use the search above to find businesses. Try queries like "dental offices in Minneapolis MN" or "cleaning services in Chicago IL".
+                Use the search above to find businesses. Try queries like &quot;dental offices in Minneapolis MN&quot; or &quot;cleaning services in Chicago IL&quot;.
               </p>
             </div>
           </div>
@@ -761,18 +1002,14 @@ export default function LeadFinderPage() {
                   <label style={{ fontSize: '14px', fontWeight: '600', color: 'var(--text-primary)', display: 'block', marginBottom: '8px' }}>
                     Save to Pipeline as:
                   </label>
-                  <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
-                    {['new', 'contacted', 'meeting_booked', 'walkthrough', 'interested', 'won', 'lost'].map(status => (
-                      <button
-                        key={status}
-                        onClick={() => setLeadStatus(status)}
-                        className={leadStatus === status ? 'btn btn-primary' : 'btn btn-outline'}
-                        style={{ fontSize: '12px', padding: '4px 10px', textTransform: 'capitalize' }}
-                      >
-                        {status}
-                      </button>
+                  <select value={leadStatus} onChange={(event) => setLeadStatus(event.target.value)} className="input" style={{ marginBottom: '12px' }}>
+                    {PIPELINE_STAGES.map((stage) => (
+                      <option key={stage.id} value={stage.id}>{stage.label}</option>
                     ))}
-                  </div>
+                  </select>
+                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '-6px', marginBottom: '12px' }}>
+                    Leads with a complete contact path are automatically marked Qualified when saved as New.
+                  </p>
                   <button
                     onClick={() => {
                       handleSaveLead(selectedBusiness);

@@ -45,10 +45,6 @@ export default function LeadsPage() {
   });
   const router = useRouter();
 
-  useEffect(() => {
-    fetchLeads();
-  }, []);
-
   const fetchLeads = async () => {
     try {
       const data = await getLeads();
@@ -61,6 +57,11 @@ export default function LeadsPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => fetchLeads());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const handleSearch = async () => {
     if (!searchQuery.trim()) {

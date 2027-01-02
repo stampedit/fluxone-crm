@@ -54,9 +54,15 @@ Open [http://localhost:3000](http://localhost:3000)
 
 ### 5. Login
 
-Use these credentials to access your system:
-- **Email**: james@minorcleaning.com
-- **Password**: password123
+Sign in with a Supabase Auth user that has a row in `account_members`
+(see `docs/SECURITY_PHASE_A.md`). There are no demo or built-in logins.
+
+### Tests
+
+```bash
+npx supabase start   # local Supabase in Docker; migrations in supabase/migrations
+npm test             # unit + integration tests (refuse to run against non-local Supabase)
+```
 
 ## Deployment
 

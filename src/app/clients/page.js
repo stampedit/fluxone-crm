@@ -3,8 +3,11 @@
 import { useState, useEffect } from 'react';
 import { getClients, addClient, updateClient, deleteClient, deleteAllClients } from '@/services/supabaseService';
 import { sendEmail, getEmailTemplates } from '@/services/dataService';
+import { generateMessage, changeCTA, changeAngle, getMessagePresets } from '@/services/messageGenerator';
+import { getCurrentUser } from '@/services/authService';
 import Navigation from '@/components/Navigation';
 import AuthGuard from '@/components/AuthGuard';
+import { readAttachmentFiles } from '@/lib/clientAttachments';
 
 export default function ClientsPage() {
   const [clients, setClients] = useState([]);
@@ -41,10 +44,18 @@ export default function ClientsPage() {
   const [messageBody, setMessageBody] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [attachments, setAttachments] = useState([]);
+  const [currentUser, setCurrentUser] = useState(null);
 
-  useEffect(() => {
-    fetchClients();
-  }, []);
+  // Message generator options
+  const [tone, setTone] = useState('conversational');
+  const [angle, setAngle] = useState('whoHandlesThis');
+  const [messageType, setMessageType] = useState('initial');
+  const [senderName, setSenderName] = useState('');
+  const [senderBusiness, setSenderBusiness] = useState('');
+  const [senderCity, setSenderCity] = useState('');
+  const [clientBusiness, setClientBusiness] = useState('');
+  const [generationVariation, setGenerationVariation] = useState(1);
 
   const fetchClients = async () => {
     try {
@@ -52,6 +63,12 @@ export default function ClientsPage() {
       const clientsData = clientsResult?.success !== undefined ? (clientsResult.data || []) : (Array.isArray(clientsResult) ? clientsResult : []);
       setClients(clientsData);
       setTemplates(templatesData || []);
+      const user = getCurrentUser();
+      if (user) {
+        setCurrentUser(user);
+        setSenderName(user.name || '');
+        setSenderBusiness(user.account?.name || '');
+      }
     } catch (error) {
       console.error('Error fetching data:', error);
       setClients([]);
@@ -59,6 +76,11 @@ export default function ClientsPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => fetchClients());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const handleAddClient = async (e) => {
     e.preventDefault();
@@ -124,6 +146,18 @@ export default function ClientsPage() {
     }
   };
 
+  const handleFileChange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    const { attachments: accepted, errors } = await readAttachmentFiles(files, attachments);
+    if (errors.length) alert(errors.join(String.fromCharCode(10)));
+    if (accepted.length) setAttachments(prev => [...prev, ...accepted]);
+    e.target.value = '';
+  };
+
+  const removeAttachment = (index) => {
+    setAttachments(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleSendMessage = async () => {
     if (!messageSubject.trim() || !messageBody.trim()) {
       alert('Please fill in both subject and message');
@@ -138,12 +172,14 @@ export default function ClientsPage() {
         to: selectedClient.email,
         subject: messageSubject,
         body: messageBody,
+        fromName: senderName || currentUser.name || 'User',
         template: selectedTemplate,
         campaign: 'Direct Client Message',
         recipientName: selectedClient.contactName,
         businessName: selectedClient.businessName,
         sender: currentUser.name || 'User',
-        senderRole: currentUser.role || 'admin'
+        senderRole: currentUser.role || 'admin',
+        attachments
       };
 
       await sendEmail(emailData);
@@ -152,6 +188,7 @@ export default function ClientsPage() {
       setMessageSubject('');
       setMessageBody('');
       setSelectedTemplate('');
+      setAttachments([]);
       setShowMessageForm(false);
     } catch (error) {
       console.error('Error sending message:', error);
@@ -161,13 +198,69 @@ export default function ClientsPage() {
     }
   };
 
-  const handleTemplateSelect = (templateId) => {
+  const makeGenerationOptions = (template, lead) => ({
+    tone: template?.tone || tone || 'conversational',
+    angle: template?.angle || angle || 'whoHandlesThis',
+    messageType: template?.messageType || messageType || 'initial',
+    senderName: senderName || currentUser?.name || '',
+    senderBusiness: senderBusiness || currentUser?.account?.name || '',
+    senderCity: senderCity || lead?.city || lead?.address?.split(',').pop()?.trim() || '',
+    clientBusiness: clientBusiness || '',
+    variation: generationVariation,
+  });
+
+  const generatePreview = (lead, templateId) => {
     const template = templates.find(t => t.id === templateId);
-    if (template) {
-      setSelectedTemplate(templateId);
-      setMessageSubject(template.subject);
-      setMessageBody(template.body);
-    }
+    const options = makeGenerationOptions(template, lead);
+    const result = generateMessage(lead, options);
+    setMessageSubject(result.subject);
+    setMessageBody(result.body);
+    setTone(options.tone);
+    setAngle(options.angle);
+    setMessageType(options.messageType);
+    setSelectedTemplate(templateId);
+    setGenerationVariation((generationVariation || 1) + 1);
+  };
+
+  const handleTemplateSelect = (templateId) => {
+    generatePreview(selectedClient, templateId);
+  };
+
+  const regenerateClientMessage = () => {
+    if (!selectedClient || !selectedTemplate) return;
+    generatePreview(selectedClient, selectedTemplate);
+  };
+
+  const shortenClientMessage = () => {
+    if (!selectedClient || !selectedTemplate) return;
+    const template = templates.find(t => t.id === selectedTemplate);
+    const options = { ...makeGenerationOptions(template, selectedClient), tone: 'ultraShort', variation: generationVariation + 1 };
+    const result = generateMessage(selectedClient, options);
+    setMessageSubject(result.subject);
+    setMessageBody(result.body);
+    setTone('ultraShort');
+    setGenerationVariation((generationVariation || 1) + 1);
+  };
+
+  const changeClientCTA = () => {
+    if (!selectedClient || !selectedTemplate) return;
+    const template = templates.find(t => t.id === selectedTemplate);
+    const options = makeGenerationOptions(template, selectedClient);
+    const result = changeCTA(selectedClient, { ...options, variation: (generationVariation || 1) + 1 });
+    setMessageSubject(result.subject);
+    setMessageBody(result.body);
+    setGenerationVariation((generationVariation || 1) + 1);
+  };
+
+  const changeClientAngle = () => {
+    if (!selectedClient || !selectedTemplate) return;
+    const template = templates.find(t => t.id === selectedTemplate);
+    const options = makeGenerationOptions(template, selectedClient);
+    const result = changeAngle(selectedClient, { ...options, variation: (generationVariation || 1) + 1 });
+    setMessageSubject(result.subject);
+    setMessageBody(result.body);
+    setAngle(result.meta.angle);
+    setGenerationVariation((generationVariation || 1) + 1);
   };
 
   const handleViewClientDetails = (client) => {
@@ -508,7 +601,7 @@ export default function ClientsPage() {
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                             <div>
                               <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
-                                Email Template (Optional)
+                                Message Template
                               </label>
                               <select
                                 value={selectedTemplate}
@@ -523,6 +616,53 @@ export default function ClientsPage() {
                                   </option>
                                 ))}
                               </select>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px' }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Tone</label>
+                                <select value={tone} onChange={(e) => setTone(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                  <option value="conversational">Conversational</option>
+                                  <option value="direct">Direct</option>
+                                  <option value="networking">Networking</option>
+                                  <option value="professional">Professional</option>
+                                  <option value="ultraShort">Ultra Short</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Angle</label>
+                                <select value={angle} onChange={(e) => setAngle(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                  <option value="whoHandlesThis">Who Handles This?</option>
+                                  <option value="localIntro">Local Introduction</option>
+                                  <option value="specificService">Specific Service</option>
+                                  <option value="contractor">Contractor</option>
+                                  <option value="networking">Networking</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Type</label>
+                                <select value={messageType} onChange={(e) => setMessageType(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="select" style={{ width: '100%', fontSize: '13px' }}>
+                                  <option value="initial">Initial</option>
+                                  <option value="followup1">Follow-up 1</option>
+                                  <option value="followup2">Follow-up 2</option>
+                                  <option value="followup3">Follow-up 3</option>
+                                  <option value="linkedin">LinkedIn</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px' }}>
+                              <input type="text" placeholder="Your name" value={senderName} onChange={(e) => setSenderName(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="input" style={{ fontSize: '13px' }} />
+                              <input type="text" placeholder="Your business" value={senderBusiness} onChange={(e) => setSenderBusiness(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="input" style={{ fontSize: '13px' }} />
+                              <input type="text" placeholder="Your city" value={senderCity} onChange={(e) => setSenderCity(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="input" style={{ fontSize: '13px' }} />
+                              <input type="text" placeholder="Managed client business (optional)" value={clientBusiness} onChange={(e) => setClientBusiness(e.target.value)} onBlur={() => selectedTemplate && selectedClient && generatePreview(selectedClient, selectedTemplate)} className="input" style={{ fontSize: '13px' }} />
+                            </div>
+
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                              <button onClick={regenerateClientMessage} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Regenerate</button>
+                              <button onClick={shortenClientMessage} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Shorten</button>
+                              <button onClick={changeClientCTA} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Change CTA</button>
+                              <button onClick={changeClientAngle} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 10px' }}>Change Angle</button>
                             </div>
 
                             <div>
@@ -563,6 +703,31 @@ export default function ClientsPage() {
                               <strong>Message will be sent to:</strong> {selectedClient.contactName} at {selectedClient.email}
                             </div>
 
+                            <div>
+                              <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                                Attachments
+                              </label>
+                              <input
+                                type="file"
+                                multiple
+                                onChange={handleFileChange}
+                                className="input"
+                                style={{ padding: '8px', fontSize: '13px' }}
+                              />
+                              {attachments.length > 0 && (
+                                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  {attachments.map((file, idx) => (
+                                    <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '12px' }}>
+                                      <span>{file.filename} ({(file.size / 1024).toFixed(1)} KB)</span>
+                                      <button onClick={() => removeAttachment(idx)} className="btn btn-secondary" style={{ fontSize: '11px', padding: '2px 8px' }}>
+                                        Remove
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
                             <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
                               <button
                                 onClick={() => {
@@ -570,6 +735,7 @@ export default function ClientsPage() {
                                   setMessageSubject('');
                                   setMessageBody('');
                                   setSelectedTemplate('');
+                                  setAttachments([]);
                                 }}
                                 className="btn btn-secondary"
                                 disabled={sendingMessage}
