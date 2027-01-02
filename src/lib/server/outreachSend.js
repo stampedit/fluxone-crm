@@ -18,6 +18,8 @@ import {
 } from '@/lib/server/gmail';
 import { chooseSendingProvider } from '@/lib/server/mailboxProviders';
 import { normalizePipelineStatus, pipelineStageRank } from '@/lib/salesPipeline';
+import { normalizeComplianceText } from '@/utils/emailFormatting';
+import { getWorkspaceSenderIdentity } from '@/lib/server/senderIdentity';
 
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -336,7 +338,8 @@ export async function sendApprovedMessage({ accountId, userId, messageRecordId }
       throw new OutreachSendError(403, 'live_sending_disabled', 'Live outreach is disabled. Only explicitly allowlisted test recipients can be sent.');
     }
   } else {
-    const postalAddress = String(process.env.MCS_POSTAL_ADDRESS || '').trim();
+    const senderIdentity = await getWorkspaceSenderIdentity(accountId).catch(() => null);
+    const postalAddress = String(senderIdentity?.mailing_address || process.env.MCS_POSTAL_ADDRESS || '').trim();
     const body = normalizeComplianceText(existing.body);
     const hasPostalAddress = postalAddress && body.includes(normalizeComplianceText(postalAddress));
     const hasOptOut = /(no thanks|opt[- ]?out|unsubscribe|remove you|stop.*email)/i.test(existing.body || '');
