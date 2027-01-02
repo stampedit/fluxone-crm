@@ -1,8 +1,25 @@
 import { getServiceSupabase } from '@/lib/server/microsoftGraph';
 import { getSelectedMailboxConnection } from '@/lib/server/mailboxProviders';
 import { getWorkspaceSenderIdentity, senderSignature } from '@/lib/server/senderIdentity';
+import { complianceFooterLines } from '@/utils/emailFormatting';
 
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+
+export function buildControlledTestBody({ senderIdentity = {}, companyName = 'Minor Cleaning Service LLC' } = {}) {
+  const optOutText = senderIdentity?.opt_out_text || 'If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.';
+  const bodyLines = [
+    'Hi,',
+    '',
+    `This is a controlled FluxOne mailbox verification message for ${companyName}. It is not sales outreach to a prospect.`,
+    '',
+    'The attached PDF verifies that a small attachment can be carried through the durable message workflow.',
+    '',
+    ...senderSignature(senderIdentity || {}).split('\n'),
+    '',
+    ...complianceFooterLines({ companyName, optOutText, includePostalAddress: false }),
+  ];
+  return bodyLines.join('\n');
+}
 
 const escapePdfText = (value) => String(value).replace(/[\\()]/g, (character) => `\\${character}`);
 
@@ -73,6 +90,7 @@ export async function prepareControlledTestMessage({ accountId, userId, recipien
     .select('*')
     .eq('account_id', accountId)
     .eq('template_id', 'controlled-mailbox-test')
+    .in('status', ['draft', 'approved', 'scheduled'])
     .ilike('recipient_email', recipient)
     .order('created_at', { ascending: false })
     .limit(1)
@@ -108,20 +126,8 @@ export async function prepareControlledTestMessage({ accountId, userId, recipien
   }
 
   const senderIdentity = await getWorkspaceSenderIdentity(accountId).catch(() => null);
-  const postalAddress = String(senderIdentity?.mailing_address || process.env.MCS_POSTAL_ADDRESS || '').trim();
   const companyName = senderIdentity?.company_name || 'Minor Cleaning Service LLC';
-  const bodyLines = [
-    'Hi,',
-    '',
-    `This is a controlled FluxOne mailbox verification message for ${companyName}. It is not sales outreach to a prospect.`,
-    '',
-    'The attached PDF verifies that a small attachment can be carried through the durable message workflow.',
-    '',
-    ...senderSignature(senderIdentity || {}).split('\n'),
-    '',
-  ];
-  if (postalAddress) bodyLines.push(`${companyName}, ${postalAddress}`);
-  bodyLines.push(senderIdentity?.opt_out_text || 'If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.');
+  const controlledBody = buildControlledTestBody({ senderIdentity: senderIdentity || {}, companyName });
 
   const pdfBase64 = controlledTestPdfBase64();
   const attachment = {
@@ -136,7 +142,7 @@ export async function prepareControlledTestMessage({ accountId, userId, recipien
       account_id: accountId,
       lead_id: lead.id,
       subject: 'Controlled FluxOne mailbox verification',
-      body: bodyLines.join('\n'),
+      body: controlledBody,
       template_id: 'controlled-mailbox-test',
       status: 'draft',
       recipient_email: recipient,

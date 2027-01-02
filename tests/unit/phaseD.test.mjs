@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifyReply } from '@/lib/server/replySync';
 import { addBusinessDays } from '@/lib/server/followUps';
-import { controlledTestPdfBase64 } from '@/lib/server/controlledTestMessage';
+import { buildControlledTestBody, controlledTestPdfBase64 } from '@/lib/server/controlledTestMessage';
 import { validateAttachments } from '@/lib/server/attachmentValidation';
 
 describe('reply classification', () => {
@@ -17,6 +17,19 @@ describe('reply classification', () => {
     ['needs_human_review', { subject: 'Re: cleaning', bodyPreview: 'Interesting timing; I will discuss internally.' }],
   ])('classifies %s', (expected, message) => {
     expect(classifyReply(message)).toBe(expected);
+  });
+});
+
+describe('controlled mailbox test formatting', () => {
+  it('omits the commercial postal footer while retaining clear opt-out language', () => {
+    const body = buildControlledTestBody({
+      companyName: 'Minor Cleaning Service LLC',
+      senderIdentity: { mailing_address: '3600 S Broek Dr, Unit 2, Sioux Falls, SD 57106' },
+    });
+    expect(body).not.toContain('3600 S Broek Dr');
+    expect(body).toContain('James Minor\nOwner | Minor Cleaning Service LLC\n(605) 940-8363\nminorcleaningservices.com');
+    expect(body).toContain('reply "no thanks"');
+    expect(body).not.toMatch(/\n{3,}/);
   });
 });
 

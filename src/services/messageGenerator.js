@@ -2,6 +2,8 @@
 // No external AI/LLM is used. Messages are assembled from verified lead data and
 // human-written, industry-aware fragments, then passed through a quality check.
 
+import { complianceFooterLines } from '@/utils/emailFormatting';
+
 const TONES = ['conversational', 'direct', 'networking', 'professional', 'ultraShort'];
 const ANGLES = ['whoHandlesThis', 'localIntro', 'specificService', 'contractor', 'networking'];
 const MESSAGE_TYPES = ['initial', 'shortDirect', 'walkthroughInvite', 'backupOffer', 'followup1', 'followup2', 'followup3', 'interestedResponse', 'walkthroughConfirmation', 'proposalFollowup', 'reengagement', 'linkedin'];
@@ -1060,9 +1062,11 @@ export function generateMessage(leadInput, rawOptions = {}) {
       options.senderPhone || '',
       options.senderWebsite || '',
     ].filter(Boolean).join('\n')).trim();
-    const footer = [];
-    if (options.postalAddress) footer.push(`${legalBusiness}, ${options.postalAddress}`);
-    footer.push(options.optOutText || 'If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.');
+    const footer = complianceFooterLines({
+      companyName: legalBusiness,
+      postalAddress: options.postalAddress,
+      optOutText: options.optOutText || 'If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.',
+    });
     const bodyParts = [body.trim()];
     if (signature && !body.includes(signature)) bodyParts.push(signature);
     bodyParts.push(footer.join('\n'));

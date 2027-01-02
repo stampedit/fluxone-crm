@@ -3,6 +3,7 @@ import { PIPELINE_STAGES, isClosedPipelineStatus, normalizePipelineStatus } from
 import { normalizeSenderIdentity, senderMessageOptions, senderSignature, validateSenderIdentityPatch } from '@/lib/server/senderIdentity';
 import { AGENT_ACTIONS, agentActionNames } from '@/lib/server/agentActions';
 import { generateMessage, getMessagePresets } from '@/services/messageGenerator';
+import { normalizeComplianceText } from '@/utils/emailFormatting';
 
 describe('customer acquisition pipeline normalization', () => {
   it('defines exactly the required ten owner-facing stages', () => {
@@ -55,6 +56,17 @@ describe('workspace sender identity', () => {
     expect(options.postalAddress).toContain('Sioux Falls');
     expect(options.optOutText).toContain('reply "no thanks"');
   });
+
+  it('normalizes multi-line mailing addresses for send-time compliance validation', () => {
+    const postal = '3600 S Broek Dr, Unit 2, Sioux Falls, SD 57106';
+    const formatted = `Minor Cleaning Service LLC
+3600 S Broek Dr, Unit 2
+Sioux Falls, SD 57106
+
+If you would rather not receive occasional cleaning service emails, reply "no thanks" and I will remove you.`;
+    expect(normalizeComplianceText(formatted)).toContain(normalizeComplianceText(postal));
+  });
+
 });
 
 describe('agent action surface', () => {
@@ -144,7 +156,8 @@ describe('expanded outreach template library', () => {
       expect(generated.subject.length).toBeGreaterThan(4);
       expect(generated.body).not.toContain('{{');
       expect(generated.body).toContain('James Minor');
-      expect(generated.body).toContain('Minor Cleaning Service LLC, 3600 S Broek Dr');
+      expect(generated.body).toContain('Minor Cleaning Service LLC\n3600 S Broek Dr, Unit 2\nSioux Falls, SD 57106');
+      expect(generated.body).not.toContain('Minor Cleaning Service LLC, 3600 S Broek Dr');
       expect(generated.body).toContain('reply "no thanks"');
     }
   });

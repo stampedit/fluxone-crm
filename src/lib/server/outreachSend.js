@@ -337,8 +337,8 @@ export async function sendApprovedMessage({ accountId, userId, messageRecordId }
     }
   } else {
     const postalAddress = String(process.env.MCS_POSTAL_ADDRESS || '').trim();
-    const body = String(existing.body || '').toLowerCase();
-    const hasPostalAddress = postalAddress && body.includes(postalAddress.toLowerCase());
+    const body = normalizeComplianceText(existing.body);
+    const hasPostalAddress = postalAddress && body.includes(normalizeComplianceText(postalAddress));
     const hasOptOut = /(no thanks|opt[- ]?out|unsubscribe|remove you|stop.*email)/i.test(existing.body || '');
     if (!hasPostalAddress || !hasOptOut) {
       throw new OutreachSendError(403, 'outreach_compliance_incomplete', 'Live outreach requires the configured accurate postal address and opt-out language in the approved message body.');
