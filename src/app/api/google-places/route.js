@@ -55,6 +55,7 @@ export async function GET(request) {
       console.warn('Google Places API error status:', data.status);
       return NextResponse.json(
         {
+          status: data.status,
           error: `Google Places API error: ${data.status}`,
           message: data.error_message || 'Unknown Google API error'
         },

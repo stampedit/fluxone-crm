@@ -878,8 +878,8 @@ const DEFAULT_MAX_PAGES = 2;
 const DEFAULT_TARGET = 25;
 const MAX_TARGET = 100;
 const INTER_QUERY_DELAY_MS = 250;
-const PAGE_TOKEN_DELAY_MS = 2000;
-const MAX_RETRY_ATTEMPTS = 2;
+const PAGE_TOKEN_DELAY_MS = 2200;
+const MAX_RETRY_ATTEMPTS = 3;
 
 function getSetupMessage() {
   return {
@@ -1059,6 +1059,15 @@ async function callGoogleTextSearch(query, pagetoken = null) {
       if (errorData.code === 'not_configured') {
         return { results: [getSetupMessage()], next_page_token: null, apiCallCount: 1 };
       }
+      if (pagetoken && errorData.status === 'INVALID_REQUEST') {
+        if (attempts < maxAttempts) {
+          console.warn('Page token not ready, retrying...');
+          await delay(PAGE_TOKEN_DELAY_MS);
+          continue;
+        }
+        console.warn('Page token did not become valid; keeping already collected results.');
+        return { results: [], next_page_token: null, apiCallCount: 1 };
+      }
       throw new Error(errorData.error || errorData.message || `HTTP error! status: ${response.status}`);
     }
     const data = await response.json();
@@ -1066,10 +1075,14 @@ async function callGoogleTextSearch(query, pagetoken = null) {
       return { results: data.results, next_page_token: null, apiCallCount: 1 };
     }
     if (data.status !== 'OK') {
-      if (pagetoken && data.status === 'INVALID_REQUEST' && attempts < maxAttempts) {
-        console.warn('Page token not ready, retrying...');
-        await delay(PAGE_TOKEN_DELAY_MS);
-        continue;
+      if (pagetoken && data.status === 'INVALID_REQUEST') {
+        if (attempts < maxAttempts) {
+          console.warn('Page token not ready, retrying...');
+          await delay(PAGE_TOKEN_DELAY_MS);
+          continue;
+        }
+        console.warn('Page token did not become valid; keeping already collected results.');
+        return { results: [], next_page_token: null, apiCallCount: 1 };
       }
       if (data.status === 'ZERO_RESULTS') {
         return { results: [], next_page_token: null, apiCallCount: 1 };
@@ -1081,6 +1094,8 @@ async function callGoogleTextSearch(query, pagetoken = null) {
 
   return { results: [], next_page_token: null, apiCallCount: 1 };
 }
+
+export const __leadSearchTesting = { callGoogleTextSearch };
 
 async function fetchAllRawResults(queries, { existingResults = [], targetTotal = 25, maxPages = 2, onProgress = null } = {}) {
   const unique = new Map();
