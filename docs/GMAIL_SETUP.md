@@ -19,9 +19,10 @@ Register these exact URIs in the Google OAuth Web client:
 ```text
 http://localhost:3000/api/integrations/gmail/callback
 https://flux-git-integration-fluxone-v2-phase-b-stampedit.vercel.app/api/integrations/gmail/callback
+https://flux-two-xi.vercel.app/api/integrations/gmail/callback
 ```
 
-Do not add a production callback until the final production hostname is confirmed. Authorized JavaScript origins are not required for this server-side authorization-code flow.
+The final production callback is `https://flux-two-xi.vercel.app/api/integrations/gmail/callback`. Authorized JavaScript origins are not required for this server-side authorization-code flow.
 
 ## Google Cloud setup
 
@@ -59,6 +60,12 @@ For the current protected staging deployment, use the staging redirect instead:
 
 ```env
 GOOGLE_REDIRECT_URI=https://flux-git-integration-fluxone-v2-phase-b-stampedit.vercel.app/api/integrations/gmail/callback
+```
+
+For production, use:
+
+```env
+GOOGLE_REDIRECT_URI=https://flux-two-xi.vercel.app/api/integrations/gmail/callback
 ```
 
 `MICROSOFT_TOKEN_ENCRYPTION_KEY` remains supported as a backward-compatible fallback, but new configuration should use `MAILBOX_TOKEN_ENCRYPTION_KEY` because it protects both Gmail and Microsoft mailbox tokens.
